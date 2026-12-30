@@ -68,6 +68,8 @@ jobs:
       - name: Build binaries
         if: steps.resolve.outputs.should_build == 'true'
         run: |
+          sudo apt-get update
+          sudo apt-get install -y upx-ucl
           mkdir -p dist
           VERSION="${{ steps.resolve.outputs.version }}"
           LDFLAGS="-s -w -X kanade/internal/cli.Version=${VERSION} -X kanade/internal/config.BuildChannel=release"
@@ -82,7 +84,10 @@ jobs:
             set -- $target
             GOOS="$1" GOARCH="$2" EXT="$3"
             OUT="dist/kanade-${GOOS}-${GOARCH}${EXT}"
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -ldflags "$LDFLAGS" -o "$OUT" .
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "$OUT" .
+            if [ "$GOOS" = "linux" ]; then
+              upx --best --lzma "$OUT"
+            fi
           done
 
       - name: Upload artifacts

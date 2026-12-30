@@ -2,7 +2,7 @@ package library
 
 import (
 	"bufio"
-	"encoding/gob"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -148,7 +148,7 @@ func cachePath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, config.AppName(), "library-cache.gob")
+	return filepath.Join(dir, config.AppName(), "library-cache.json")
 }
 
 func loadMetaCache() map[string]cacheEntry {
@@ -162,7 +162,7 @@ func loadMetaCache() map[string]cacheEntry {
 	}
 	defer f.Close()
 	var m map[string]cacheEntry
-	if err := gob.NewDecoder(bufio.NewReaderSize(f, 64*1024)).Decode(&m); err != nil {
+	if err := json.NewDecoder(bufio.NewReaderSize(f, 64*1024)).Decode(&m); err != nil {
 		return nil
 	}
 	return m
@@ -182,7 +182,7 @@ func saveMetaCache(m map[string]cacheEntry) {
 		return
 	}
 	bw := bufio.NewWriterSize(f, 64*1024)
-	if err := gob.NewEncoder(bw).Encode(m); err != nil {
+	if err := json.NewEncoder(bw).Encode(m); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return

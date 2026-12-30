@@ -6,16 +6,13 @@ Terminal audio player written in Go. Runs on Linux, macOS, and Windows.
 
 ## What it does
 
-- Plays `MP3`, `FLAC`, `WAV`, and `OGG` natively in pure Go. Falls back to `ffmpeg` for `Opus`, `M4A`, `AAC`, `ALAC`, `WavPack`, `AIFF`, `DSF`, and other formats.
-- Pre-decodes the next queued track in the background for seamless transitions, supports `track` / `album` ReplayGain with peak limiting (bypassed in Bit-Perfect mode), and restores the last queue, track, and position on restart.
-- Bit-perfect direct hardware output with no CGO, hardware volume control, mute at `0%`, and a confirmation prompt before turning it on:
-  - Linux: PipeWire (`pw-play`) or ALSA (`aplay`), volume via `wpctl` / `amixer`
-  - Windows: WASAPI Exclusive (`IAudioClient`), volume via `IAudioEndpointVolume`
-  - macOS: CoreAudio HAL Hog Mode and hardware volume
-- Lyrics view reading embedded tags and `.lrc` / `.txt` sidecar files. Synced lyrics follow playback (with Kitty `OSC 66` large text when supported); unsynced lyrics can be scrolled manually.
-- Album art in `braille`, `halfblock`, `quadrant`, `shade`, `ascii`, or `kitty` graphics mode, with optional accent color pulled from the cover art.
-- Recursive library scanning, live search (`/`), grouping by album/artist/folder (`g`), group queueing (`a` / `A`), non-consuming queue history, and `.m3u` / `.m3u8` playlists.
-- Native OS media integration (Linux MPRIS2, Windows SMTC, macOS Now Playing + media keys) and `kanade update` for in-place updates from GitHub Releases.
+- Plays `MP3`, `FLAC`, `WAV`, and `OGG` natively, with `ffmpeg` fallback for other formats.
+- Gapless pre-decoding, ReplayGain (`track` / `album`), and session resume.
+- Bit-perfect direct hardware output on Linux, Windows, and macOS with hardware volume control.
+- Synced and unsynced lyrics from embedded tags or `.lrc` / `.txt` sidecar files.
+- Terminal album art (`kitty`, `halfblock`, `quadrant`, `braille`, `shade`, `ascii`) with cover-art accent colors.
+- Library scanning, live search, album/artist/folder grouping, queue history, and `.m3u` / `.m3u8` playlists.
+- Native OS media controls (MPRIS2, SMTC, macOS Now Playing) and self-updating via `kanade update`.
 
 ## Screenshots
 
@@ -29,7 +26,19 @@ Terminal audio player written in Go. Runs on Linux, macOS, and Windows.
 
 ## Install
 
-Download a binary for Linux, macOS, or Windows (`amd64` / `arm64`) from [Releases](https://github.com/PXR05/kanade/releases). You can update later with `kanade update`.
+**Linux & macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/PXR05/kanade/main/install.sh | sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/PXR05/kanade/main/install.ps1 | iex
+```
+
+You can also grab a binary directly from [Releases](https://github.com/PXR05/kanade/releases), or update an existing install with `kanade update`.
 
 Or build from source:
 
