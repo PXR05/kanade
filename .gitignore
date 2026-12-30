@@ -1,1 +1,7 @@
-kanade**
+kanade
+kanade.exe
+kanade-*
+dist/
+build/
+*.log
+*.old

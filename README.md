@@ -1,114 +1,111 @@
 # Kanade
 
-A minimal, terminal-based music player written in Go.
+Terminal audio player written in Go. Runs on Linux, macOS, and Windows.
 
-Kanade is a lightweight, terminal-first music player designed for simplicity and ease of use. Point it at a folder of audio files and play your music without leaving the terminal.
+![Player](assets/player.webp)
+
+## What it does
+
+- Plays `MP3`, `FLAC`, `WAV`, and `OGG` natively in pure Go. Falls back to `ffmpeg` for `Opus`, `M4A`, `AAC`, `ALAC`, `WavPack`, `AIFF`, `DSF`, and other formats.
+- Pre-decodes the next queued track in the background for seamless transitions, supports `track` / `album` ReplayGain with peak limiting (bypassed in Bit-Perfect mode), and restores the last queue, track, and position on restart.
+- Bit-perfect direct hardware output with no CGO, hardware volume control, mute at `0%`, and a confirmation prompt before turning it on:
+  - Linux: PipeWire (`pw-play`) or ALSA (`aplay`), volume via `wpctl` / `amixer`
+  - Windows: WASAPI Exclusive (`IAudioClient`), volume via `IAudioEndpointVolume`
+  - macOS: CoreAudio HAL Hog Mode and hardware volume
+- Lyrics view reading embedded tags and `.lrc` / `.txt` sidecar files. Synced lyrics follow playback (with Kitty `OSC 66` large text when supported); unsynced lyrics can be scrolled manually.
+- Album art in `braille`, `halfblock`, `quadrant`, `shade`, `ascii`, or `kitty` graphics mode, with optional accent color pulled from the cover art.
+- Recursive library scanning, live search (`/`), grouping by album/artist/folder (`g`), group queueing (`a` / `A`), non-consuming queue history, and `.m3u` / `.m3u8` playlists.
+- Native OS media integration (Linux MPRIS2, Windows SMTC, macOS Now Playing + media keys) and `kanade update` for in-place updates from GitHub Releases.
 
 ## Screenshots
 
-### Player View
+### Lyrics
 
-![Player](assets/player.png)
+![Lyrics](assets/lyrics.webp)
 
-### Library View
+### Library
 
-![Library](assets/library.png)
+![Library](assets/library.webp)
 
-## Features
+## Install
 
-- **Minimalist TUI:** A clean and intuitive terminal user interface.
-- **Music Library:** Browse your collection flat or grouped by album/artist.
-- **Audio Playback:** Play, pause, seek, shuffle, and repeat (off / all / one).
-- **Search:** Instant filtering as you type.
-- **Mouse Support:** Click songs to play, scroll lists, click the progress bar to seek.
-- **Metadata Support:** Reads ID3/Vorbis/MP4 tags to display song information.
-- **Album Art:** Renders album art directly in the terminal with an adaptive accent color.
-- **Media Keys:** System play/pause/next/previous keys work on Windows, macOS, and Linux (MPRIS).
+Download a binary for Linux, macOS, or Windows (`amd64` / `arm64`) from [Releases](https://github.com/PXR05/kanade/releases). You can update later with `kanade update`.
 
-## Supported Formats
-
-`.mp3` `.wav` `.flac` `.ogg` are decoded natively. Practically everything else — `.opus`, `.m4a`/`.aac`, `.wma`, `.ape`, `.wv`, `.aiff`, and more — plays through an embedded [ffmpeg](https://ffmpeg.org) bridge.
-
-> [!IMPORTANT]
-> Kanade uses `ffmpeg` for non-native formats. It is detected on your `PATH`; otherwise it is downloaded automatically to your user cache directory on first use.
-
-## Keybindings
-
-Press `?` at any time for the full reference.
-
-| Key | Action |
-| --- | --- |
-| `q` / `ctrl+c` | Quit |
-| `?` | Help overlay |
-| `tab` | Switch player / last view |
-| `p` or `space` | Play / pause |
-| `+` / `-` | Volume up / down |
-| `m` | Mute |
-| `r` | Repeat mode: off → all → one |
-| `z` | Shuffle on/off |
-| `/` | Search (library) |
-| `:` | Command mode |
-| `enter` | Play song / expand group |
-| `g` | Cycle grouping: none → album → artist |
-| `c` | Jump to current song |
-| `R` | Rescan library folder |
-| `←` / `→` | Seek ±10s (player) |
-| `shift+←` / `shift+→` | Previous / next track |
-
-### Commands
-
-`:play` `:pause` `:stop` `:next` `:prev` `:vol <0-100>` `:mute` `:shuffle [on\|off]` `:repeat [off\|all\|one]` `:search <query>` `:vl` `:vp` `:reload` `:q`
-
-## Installation
-
-### 1. Download from Releases
-
-Pre-built binaries for Windows, Linux, and macOS are available on the [Releases](https://github.com/PXR05/kanade/releases) page.
-
-1. Go to the [Releases](https://github.com/PXR05/kanade/releases) section.
-2. Download the appropriate binary for your operating system.
-3. Run it, passing your music folder (or run inside it):
-
-```bash
-kanade ~/Music
-```
-
-> [!TIP]
-> Run `kanade --help` for usage instructions.
-
-### 2. Using Go
-
-If you have Go installed, you can run or install Kanade directly:
+Or build from source:
 
 ```bash
 git clone https://github.com/PXR05/kanade.git
 cd kanade
-
-# run the application directly
-go run . ~/Music
-
-# or install the application globally
-go install .
-kanade ~/Music
-```
-
-### 3. Manual Build
-
-```bash
-git clone https://github.com/PXR05/kanade.git
-cd kanade
-go build
-./kanade ~/Music
+go build -o kanade .
 ```
 
 > [!NOTE]
-> Building for Linux requires ALSA development headers (`libasound2-dev`) since playback uses cgo there.
+> `MP3`, `FLAC`, `WAV`, and `OGG` work without extra tools. Put [ffmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe`) on `PATH` for other formats, embedded lyrics fallback, and Bit-Perfect mode.
 
-## Dependencies
+## Usage
 
-Kanade is built with these Go libraries:
+```bash
+kanade ~/Music                        # open a directory (defaults to last library)
+kanade track.flac album/ mix.m3u8     # play files, folders, or playlists
+kanade --shuffle --volume 75 ~/Music  # start shuffled at 75% volume
+kanade --bit-perfect ~/Music          # start with Bit-Perfect on
+kanade update --check                 # check for updates
+```
 
-- [Bubble Tea](https://github.com/charmbracelet/bubbletea) for the TUI.
-- [Lipgloss](https://github.com/charmbracelet/lipgloss) for styling.
-- [Beep](https://github.com/gopxl/beep) for audio playback.
-- [tag](https://github.com/dhowden/tag) for reading metadata.
+### Flags
+
+| Flag | Description | Default |
+| :--- | :--- | :--- |
+| `-r`, `--recursive` | Scan directories recursively | `true` |
+| `--shuffle` | Start with shuffle on | `false` |
+| `--repeat <mode>` | Repeat mode (`off`, `all`, `one`) | `all` |
+| `--volume <0-100>` | Starting volume percentage | `80` |
+| `--no-art` | Hide album art | `false` |
+| `--replaygain <mode>` | ReplayGain mode (`off`, `track`, `album`) | `off` |
+| `--bit-perfect` | Enable Bit-Perfect hardware output | `false` |
+| `--device <id>` | Output device (`auto`, `pipewire`, `hw:X,Y`, `wasapi`, `coreaudio`, or device name) | `auto` |
+
+## Keybindings
+
+### Playback
+
+| Key | Action |
+| :--- | :--- |
+| `Space` | Play / Pause (or expand/collapse group in Library) |
+| `n` / `p` | Next / Previous track (`Shift+→` / `Shift+←`) |
+| `←` / `→` | Seek ±5s (`h` / `l`) |
+| `0` | Restart current track |
+| `+` / `-` | Volume up / down (`↑` / `↓` in Player) |
+| `m` | Mute / Unmute |
+| `z` / `r` | Toggle Shuffle / Cycle Repeat (`off`, `all`, `one`) |
+| `b` | Toggle Bit-Perfect mode (prompts before enabling) |
+
+### Display
+
+| Key | Action |
+| :--- | :--- |
+| `y` | Toggle Lyrics view (`↑` / `↓` or `PgUp` / `PgDn` to scroll unsynced) |
+| `i` | Toggle track info (codec, sample rate, bit depth, output backend) |
+| `t` | Toggle album art |
+| `M` | Cycle art mode (`halfblock`, `quadrant`, `braille`, `shade`, `ascii`, `kitty`) |
+| `[` / `]` | Resize album art |
+| `D` | Toggle accent color from album art |
+
+### Library, Queue & Navigation
+
+| Key | Action |
+| :--- | :--- |
+| `1` / `2` / `3` / `?` | Library / Player / Queue / Help |
+| `Tab` | Switch between Library and Player |
+| `↑` / `↓` | Move cursor (`j` / `k`) |
+| `Enter` | Play track (loads its group into queue) / toggle group |
+| `a` / `A` | Add to queue / Play next (track or group header) |
+| `g` / `s` / `/` | Grouping / Sort / Filter (Library) |
+| `J` / `K` / `d` / `C` | Move down / up / remove / clear (Queue) |
+| `:` | Command bar (`:open`, `:replaygain`, `:bitperfect`, `:device`, `:art`, `:seek`, `:vol`, `:save`, `:update`, `:q`) |
+| `Esc` / `q` | Back / clear filter |
+| `Ctrl+C` | Quit |
+
+
+
+
