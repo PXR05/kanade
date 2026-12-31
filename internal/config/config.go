@@ -118,7 +118,9 @@ func (c *Config) Normalize() {
 		c.SeekSeconds = 5
 	}
 	switch c.ArtMode {
-	case "halfblock", "quadrant", "kitty", "braille", "ascii", "shade":
+	case "halfblock", "quadrant", "sextant", "image", "braille", "ascii", "shade":
+	case "kitty":
+		c.ArtMode = "image"
 	default:
 		c.ArtMode = "ascii"
 	}

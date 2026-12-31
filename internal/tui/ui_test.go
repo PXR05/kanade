@@ -138,8 +138,8 @@ func TestAlbumArtModesAndInfoView(t *testing.T) {
 		if mode == ArtQuadrant && !strings.Contains(res.Rendered, "\x1b[38;2;") {
 			t.Errorf("quadrant mode should contain 24-bit ANSI colors")
 		}
-		if mode == ArtKitty && !strings.Contains(res.Rendered, "\x1b_Ga=T") {
-			t.Errorf("kitty mode missing graphics protocol sequence")
+		if mode == ArtImage && DetectImageProtocol() == ProtoKitty && !strings.Contains(res.Rendered, "\x1b_Ga=T") {
+			t.Errorf("image mode missing Kitty graphics protocol sequence")
 		}
 	}
 
@@ -334,7 +334,7 @@ func TestStateRestoreOnInit(t *testing.T) {
 func TestKittyClearWhenTrackHasNoCover(t *testing.T) {
 	t.Setenv("KITTY_WINDOW_ID", "1")
 	cfg := config.Default()
-	cfg.ArtMode = string(ArtKitty)
+	cfg.ArtMode = string(ArtImage)
 	lib := library.New()
 	p := audio.NewPlayer(cfg.Volume)
 	defer p.Close()
@@ -346,7 +346,7 @@ func TestKittyClearWhenTrackHasNoCover(t *testing.T) {
 
 	s1 := library.Song{Title: "With Cover", Path: "/tmp/a.flac"}
 	m.queue.Select(s1)
-	res1 := RenderAlbumArt(makeTestPNG(t), 16, 8, ArtKitty)
+	res1 := RenderAlbumArt(makeTestPNG(t), 16, 8, ArtImage)
 	m.artRendered = res1.Rendered
 	v1 := m.View()
 	if !strings.Contains(v1, "\x1b_Ga=T") || !m.kittyActive {
@@ -355,7 +355,7 @@ func TestKittyClearWhenTrackHasNoCover(t *testing.T) {
 
 	s2 := library.Song{Title: "No Cover", Path: "/tmp/b.opus"}
 	m.queue.Select(s2)
-	res2 := RenderAlbumArt(nil, 16, 8, ArtKitty)
+	res2 := RenderAlbumArt(nil, 16, 8, ArtImage)
 	m.artRendered = res2.Rendered
 	v2 := m.View()
 	if !strings.Contains(v2, KittyClearSeq()) {
@@ -583,30 +583,30 @@ func TestAppleMusicLyricsViewNarrowAndWide(t *testing.T) {
 	}
 }
 
-func TestKittyHiddenWhenUnsupported(t *testing.T) {
-	for _, k := range []string{"KITTY_WINDOW_ID", "TERM", "TERM_PROGRAM", "GHOSTTY_RESOURCES_DIR", "WEZTERM_EXECUTABLE"} {
+func TestImageHiddenWhenUnsupported(t *testing.T) {
+	for _, k := range []string{"KITTY_WINDOW_ID", "TERM", "TERM_PROGRAM", "GHOSTTY_RESOURCES_DIR", "WEZTERM_EXECUTABLE", "ITERM_SESSION_ID", "LC_TERMINAL", "WT_SESSION"} {
 		t.Setenv(k, "")
 	}
-	if SupportsKittyGraphics() {
-		t.Fatal("expected SupportsKittyGraphics to be false with cleared env")
+	if SupportsImageGraphics() {
+		t.Fatal("expected SupportsImageGraphics to be false with cleared env")
 	}
 	for _, mode := range AvailableArtModes() {
-		if mode == ArtKitty {
-			t.Fatal("expected ArtKitty to be excluded from AvailableArtModes")
+		if mode == ArtImage {
+			t.Fatal("expected ArtImage to be excluded from AvailableArtModes")
 		}
 	}
 	for _, cand := range commandCompletions("art ") {
-		if strings.Contains(cand, "kitty") {
-			t.Fatalf("expected kitty excluded from autocomplete, got %q", cand)
+		if strings.Contains(cand, "image") {
+			t.Fatalf("expected image excluded from autocomplete, got %q", cand)
 		}
 	}
 	cfg := config.Default()
-	cfg.ArtMode = string(ArtKitty)
+	cfg.ArtMode = string(ArtImage)
 	lib := library.New()
 	p := audio.NewPlayer(cfg.Volume)
 	defer p.Close()
 	m := NewModel("1.0.0", cfg, lib, p, nil)
-	if ParseArtMode(m.cfg.ArtMode) == ArtKitty {
-		t.Fatal("expected NewModel to fall back from kitty when unsupported")
+	if ParseArtMode(m.cfg.ArtMode) == ArtImage {
+		t.Fatal("expected NewModel to fall back from image when unsupported")
 	}
 }

@@ -26,7 +26,7 @@ func (m *Model) View() string {
 	showingKitty := !m.bpConfirmOpen &&
 		m.view == ViewPlayer &&
 		m.cfg.ShowArt &&
-		ParseArtMode(m.cfg.ArtMode) == ArtKitty &&
+		ParseArtMode(m.cfg.ArtMode) == ArtImage &&
 		m.queue.Current() != nil &&
 		strings.Contains(m.artRendered, "\x1b_Ga=T")
 	kittyPrefix := ""

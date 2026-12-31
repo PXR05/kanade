@@ -10,7 +10,7 @@ Terminal audio player written in Go. Runs on Linux, macOS, and Windows.
 - Gapless pre-decoding, ReplayGain (`track` / `album`), and session resume.
 - Bit-perfect direct hardware output on Linux, Windows, and macOS with hardware volume control.
 - Synced and unsynced lyrics from embedded tags or `.lrc` / `.txt` sidecar files.
-- Terminal album art (`kitty`, `halfblock`, `quadrant`, `braille`, `shade`, `ascii`) with cover-art accent colors.
+- Terminal album art (`ascii`, `halfblock`, `quadrant`, `sextant`, `braille`, `shade`, and native `image` via Kitty/iTerm2/Sixel) with cover-art accent colors.
 - Library scanning, live search, album/artist/folder grouping, queue history, and `.m3u` / `.m3u8` playlists.
 - Native OS media controls (MPRIS2, SMTC, macOS Now Playing) and self-updating via `kanade update`.
 
@@ -96,7 +96,7 @@ kanade update --check                 # check for updates
 | `y` | Toggle Lyrics view (`↑` / `↓` or `PgUp` / `PgDn` to scroll unsynced) |
 | `i` | Toggle track info (codec, sample rate, bit depth, output backend) |
 | `t` | Toggle album art |
-| `M` | Cycle art mode (`ascii`, `halfblock`, `quadrant`, `braille`, `shade`, `kitty`) |
+| `M` | Cycle art mode (`ascii`, `halfblock`, `quadrant`, `sextant`, `image`, `braille`, `shade`) |
 | `[` / `]` | Resize album art |
 | `D` | Toggle accent color from album art |
 

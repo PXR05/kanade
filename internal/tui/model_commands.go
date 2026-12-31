@@ -306,10 +306,12 @@ func (m *Model) executeCommand(input string) tea.Cmd {
 			m.adjustArtSize(-1)
 		case "reset":
 			m.adjustArtSize(-m.cfg.ArtSize)
-		case "halfblock", "quadrant", "quad", "hq", "kitty", "braille", "dots", "ascii", "char", "text", "shade", "blocks":
+		case "halfblock", "half", "quadrant", "quad", "hq", "sextant", "sex",
+			"image", "img", "native", "graphics", "kitty", "iterm", "iterm2", "sixel",
+			"braille", "dots", "ascii", "char", "text", "shade", "blocks":
 			mode := ParseArtMode(args[0])
-			if mode == ArtKitty && !SupportsKittyGraphics() {
-				m.setStatus("Kitty graphics protocol not supported by this terminal", true)
+			if mode == ArtImage && !SupportsImageGraphics() {
+				m.setStatus("Terminal image graphics not supported by this terminal", true)
 				return nil
 			}
 			m.cfg.ArtMode = string(mode)

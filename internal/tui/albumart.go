@@ -22,13 +22,23 @@ type ArtMode string
 const (
 	ArtHalfBlock ArtMode = "halfblock"
 	ArtQuadrant  ArtMode = "quadrant"
-	ArtKitty     ArtMode = "kitty"
+	ArtSextant   ArtMode = "sextant"
+	ArtImage     ArtMode = "image"
 	ArtBraille   ArtMode = "braille"
 	ArtASCII     ArtMode = "ascii"
 	ArtShade     ArtMode = "shade"
 )
 
-var ArtModes = []ArtMode{ArtASCII, ArtHalfBlock, ArtQuadrant, ArtKitty, ArtBraille, ArtShade}
+var ArtModes = []ArtMode{ArtASCII, ArtHalfBlock, ArtQuadrant, ArtSextant, ArtImage, ArtBraille, ArtShade}
+
+type ImageProtocol string
+
+const (
+	ProtoNone   ImageProtocol = ""
+	ProtoKitty  ImageProtocol = "kitty"
+	ProtoITerm2 ImageProtocol = "iterm2"
+	ProtoSixel  ImageProtocol = "sixel"
+)
 
 func isKittyOrGhostty() bool {
 	if os.Getenv("KITTY_WINDOW_ID") != "" || os.Getenv("GHOSTTY_RESOURCES_DIR") != "" {
@@ -42,12 +52,36 @@ func isKittyOrGhostty() bool {
 	return prog == "kitty" || prog == "ghostty"
 }
 
-func SupportsKittyGraphics() bool {
+func DetectImageProtocol() ImageProtocol {
 	if isKittyOrGhostty() {
-		return true
+		return ProtoKitty
 	}
 	prog := strings.ToLower(os.Getenv("TERM_PROGRAM"))
-	return prog == "wezterm" || prog == "konsole"
+	if prog == "wezterm" || prog == "konsole" {
+		return ProtoKitty
+	}
+	if os.Getenv("ITERM_SESSION_ID") != "" || strings.EqualFold(os.Getenv("LC_TERMINAL"), "iterm2") {
+		return ProtoITerm2
+	}
+	switch prog {
+	case "iterm.app", "tabby", "rio", "hyper":
+		return ProtoITerm2
+	case "foot", "mintty":
+		return ProtoSixel
+	}
+	if os.Getenv("WT_SESSION") != "" {
+		return ProtoSixel
+	}
+	term := strings.ToLower(os.Getenv("TERM"))
+	if strings.Contains(term, "foot") || strings.Contains(term, "sixel") ||
+		strings.Contains(term, "mlterm") || strings.Contains(term, "vt340") {
+		return ProtoSixel
+	}
+	return ProtoNone
+}
+
+func SupportsImageGraphics() bool {
+	return DetectImageProtocol() != ProtoNone
 }
 
 func SupportsKittyTextSizing() bool {
@@ -55,12 +89,12 @@ func SupportsKittyTextSizing() bool {
 }
 
 func AvailableArtModes() []ArtMode {
-	if SupportsKittyGraphics() {
+	if SupportsImageGraphics() {
 		return ArtModes
 	}
 	out := make([]ArtMode, 0, len(ArtModes)-1)
 	for _, m := range ArtModes {
-		if m != ArtKitty {
+		if m != ArtImage {
 			out = append(out, m)
 		}
 	}
@@ -73,8 +107,10 @@ func ParseArtMode(s string) ArtMode {
 		return ArtHalfBlock
 	case "quadrant", "quad", "hq":
 		return ArtQuadrant
-	case "kitty":
-		return ArtKitty
+	case "sextant", "sex":
+		return ArtSextant
+	case "image", "img", "native", "graphics", "kitty", "iterm", "iterm2", "sixel":
+		return ArtImage
 	case "braille", "dots":
 		return ArtBraille
 	case "shade", "blocks":
@@ -132,8 +168,10 @@ func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) Ar
 		rendered = renderHalfBlocks(img, cellWidth, cellHeight)
 	case ArtQuadrant:
 		rendered = renderQuadrant(img, cellWidth, cellHeight)
-	case ArtKitty:
-		rendered = renderKitty(img, cellWidth, cellHeight)
+	case ArtSextant:
+		rendered = renderSextant(img, cellWidth, cellHeight)
+	case ArtImage:
+		rendered = renderImage(img, cellWidth, cellHeight)
 	case ArtBraille:
 		rendered = renderBraille(img, cellWidth, cellHeight)
 	case ArtShade:
@@ -527,15 +565,126 @@ func renderBraille(img image.Image, cols, rows int) string {
 	return out.String()
 }
 
-func renderKitty(img image.Image, cols, rows int) string {
+func sextantRune(mask int) rune {
+	switch {
+	case mask <= 0:
+		return ' '
+	case mask == 21:
+		return '▌'
+	case mask == 42:
+		return '▐'
+	case mask >= 63:
+		return '█'
+	case mask < 21:
+		return rune(0x1FB00 + mask - 1)
+	case mask < 42:
+		return rune(0x1FB00 + mask - 2)
+	default:
+		return rune(0x1FB00 + mask - 3)
+	}
+}
+
+func renderSextant(img image.Image, cols, rows int) string {
+	bounds := img.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return renderArtPlaceholder(cols, rows)
+	}
+
+	sample := sampleSquareRegion(img, cols*2, rows*3)
+	var out strings.Builder
+	out.Grow(rows * cols * 34)
+
+	type rgb struct{ r, g, b int }
+	for row := range rows {
+		for col := range cols {
+			var p [6]rgb
+			for sy := range 3 {
+				for sx := range 2 {
+					r, g, b := sample(col*2+sx, row*3+sy)
+					p[sy*2+sx] = rgb{int(r), int(g), int(b)}
+				}
+			}
+
+			avgR := (p[0].r + p[1].r + p[2].r + p[3].r + p[4].r + p[5].r) / 6
+			avgG := (p[0].g + p[1].g + p[2].g + p[3].g + p[4].g + p[5].g) / 6
+			avgB := (p[0].b + p[1].b + p[2].b + p[3].b + p[4].b + p[5].b) / 6
+			bestMask := 63
+			bestErr := 0
+			for i := range 6 {
+				dr, dg, db := p[i].r-avgR, p[i].g-avgG, p[i].b-avgB
+				bestErr += 2*dr*dr + 4*dg*dg + db*db
+			}
+			bestFG := rgb{avgR, avgG, avgB}
+			bestBG := bestFG
+
+			for mask := 1; mask <= 31; mask++ {
+				var fr, fg, fb, fc int
+				var br, bg, bb, bc int
+				for i := range 6 {
+					if (mask>>i)&1 == 1 {
+						fr += p[i].r
+						fg += p[i].g
+						fb += p[i].b
+						fc++
+					} else {
+						br += p[i].r
+						bg += p[i].g
+						bb += p[i].b
+						bc++
+					}
+				}
+				fCol := rgb{fr / fc, fg / fc, fb / fc}
+				bCol := rgb{br / bc, bg / bc, bb / bc}
+				errSum := 0
+				for i := range 6 {
+					target := bCol
+					if (mask>>i)&1 == 1 {
+						target = fCol
+					}
+					dr, dg, db := p[i].r-target.r, p[i].g-target.g, p[i].b-target.b
+					errSum += 2*dr*dr + 4*dg*dg + db*db
+				}
+				if errSum < bestErr {
+					bestErr = errSum
+					bestMask = mask
+					bestFG = fCol
+					bestBG = bCol
+				}
+			}
+
+			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c",
+				bestFG.r, bestFG.g, bestFG.b, bestBG.r, bestBG.g, bestBG.b, sextantRune(bestMask))
+		}
+		out.WriteString("\x1b[0m")
+		if row < rows-1 {
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func renderImage(img image.Image, cols, rows int) string {
+	switch DetectImageProtocol() {
+	case ProtoKitty:
+		return renderKitty(img, cols, rows)
+	case ProtoITerm2:
+		return renderITerm2(img, cols, rows)
+	case ProtoSixel:
+		return renderSixel(img, cols, rows)
+	default:
+		return renderHalfBlocks(img, cols, rows)
+	}
+}
+
+func encodeSquarePNG(img image.Image, maxDim int) ([]byte, bool) {
 	bounds := img.Bounds()
 	srcW := bounds.Dx()
 	srcH := bounds.Dy()
 	if srcW <= 0 || srcH <= 0 {
-		return renderArtPlaceholder(cols, rows)
+		return nil, false
 	}
 
-	target := min(min(srcW, srcH), 320)
+	target := min(min(srcW, srcH), maxDim)
 	if target < 64 {
 		target = 64
 	}
@@ -550,10 +699,28 @@ func renderKitty(img image.Image, cols, rows int) string {
 
 	var pngBuf bytes.Buffer
 	if err := png.Encode(&pngBuf, dst); err != nil {
+		return nil, false
+	}
+	return pngBuf.Bytes(), true
+}
+
+func writeBlankBox(out *strings.Builder, cols, rows int) {
+	blankRow := strings.Repeat(" ", cols)
+	for row := range rows {
+		out.WriteString(blankRow)
+		if row < rows-1 {
+			out.WriteByte('\n')
+		}
+	}
+}
+
+func renderKitty(img image.Image, cols, rows int) string {
+	pngBytes, ok := encodeSquarePNG(img, 320)
+	if !ok {
 		return renderHalfBlocks(img, cols, rows)
 	}
 
-	encoded := base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+	encoded := base64.StdEncoding.EncodeToString(pngBytes)
 	const chunkSize = 4096
 
 	var out strings.Builder
@@ -573,13 +740,157 @@ func renderKitty(img image.Image, cols, rows int) string {
 		}
 	}
 
-	blankRow := strings.Repeat(" ", cols)
-	for row := range rows {
-		out.WriteString(blankRow)
-		if row < rows-1 {
-			out.WriteByte('\n')
+	writeBlankBox(&out, cols, rows)
+	return out.String()
+}
+
+func renderITerm2(img image.Image, cols, rows int) string {
+	pngBytes, ok := encodeSquarePNG(img, 320)
+	if !ok {
+		return renderHalfBlocks(img, cols, rows)
+	}
+
+	encoded := base64.StdEncoding.EncodeToString(pngBytes)
+	var out strings.Builder
+	out.Grow(len(encoded) + rows*(cols+2) + 128)
+	fmt.Fprintf(&out, "\x1b[s\x1b]1337;File=inline=1;size=%d;width=%d;height=%d;preserveAspectRatio=1:%s\x07\x1b[u",
+		len(pngBytes), cols, rows, encoded)
+	writeBlankBox(&out, cols, rows)
+	return out.String()
+}
+
+func renderSixel(img image.Image, cols, rows int) string {
+	bounds := img.Bounds()
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
+		return renderArtPlaceholder(cols, rows)
+	}
+
+	pixW := clampInt(cols*8, 64, 320)
+	pixH := clampInt(rows*16, 64, 320)
+	if rem := pixH % 6; rem != 0 {
+		pixH += 6 - rem
+	}
+
+	sample := sampleSquareRegion(img, pixW, pixH)
+	buf := make([][3]float64, pixW*pixH)
+	for y := range pixH {
+		for x := range pixW {
+			r, g, b := sample(x, y)
+			buf[y*pixW+x] = [3]float64{float64(r), float64(g), float64(b)}
 		}
 	}
+
+	levels := [6]float64{0, 51, 102, 153, 204, 255}
+	idxGrid := make([]uint8, pixW*pixH)
+	used := [216]bool{}
+	diffuse := func(x, y int, er, eg, eb, w float64) {
+		if x >= 0 && x < pixW && y >= 0 && y < pixH {
+			p := &buf[y*pixW+x]
+			p[0] += er * w
+			p[1] += eg * w
+			p[2] += eb * w
+		}
+	}
+	for y := range pixH {
+		for x := range pixW {
+			i := y*pixW + x
+			r := buf[i][0]
+			g := buf[i][1]
+			b := buf[i][2]
+			ri := clampInt(int(math.Round(r/51.0)), 0, 5)
+			gi := clampInt(int(math.Round(g/51.0)), 0, 5)
+			bi := clampInt(int(math.Round(b/51.0)), 0, 5)
+			ci := uint8(ri*36 + gi*6 + bi)
+			idxGrid[i] = ci
+			used[ci] = true
+			er := r - levels[ri]
+			eg := g - levels[gi]
+			eb := b - levels[bi]
+			diffuse(x+1, y, er, eg, eb, 7.0/16.0)
+			diffuse(x-1, y+1, er, eg, eb, 3.0/16.0)
+			diffuse(x, y+1, er, eg, eb, 5.0/16.0)
+			diffuse(x+1, y+1, er, eg, eb, 1.0/16.0)
+		}
+	}
+
+	var out strings.Builder
+	out.Grow(pixW*pixH/2 + rows*(cols+2) + 512)
+	fmt.Fprintf(&out, "\x1b[s\x1bP0;1;0q\"1;1;%d;%d", pixW, pixH)
+
+	for ci := range 216 {
+		if !used[ci] {
+			continue
+		}
+		ri := ci / 36
+		gi := (ci / 6) % 6
+		bi := ci % 6
+		fmt.Fprintf(&out, "#%d;2;%d;%d;%d", ci, ri*20, gi*20, bi*20)
+	}
+
+	bands := pixH / 6
+	rowMasks := make([]byte, pixW)
+	for band := range bands {
+		baseY := band * 6
+		bandUsed := [216]bool{}
+		for dy := range 6 {
+			off := (baseY + dy) * pixW
+			for x := range pixW {
+				bandUsed[idxGrid[off+x]] = true
+			}
+		}
+
+		firstColor := true
+		for ci := range 216 {
+			if !bandUsed[ci] {
+				continue
+			}
+			c := uint8(ci)
+			lastNonZero := -1
+			for x := range pixW {
+				var mask byte
+				for dy := range 6 {
+					if idxGrid[(baseY+dy)*pixW+x] == c {
+						mask |= 1 << dy
+					}
+				}
+				rowMasks[x] = mask
+				if mask != 0 {
+					lastNonZero = x
+				}
+			}
+			if lastNonZero < 0 {
+				continue
+			}
+			if !firstColor {
+				out.WriteByte('$')
+			}
+			firstColor = false
+			fmt.Fprintf(&out, "#%d", ci)
+
+			x := 0
+			for x <= lastNonZero {
+				ch := byte(0x3F) + rowMasks[x]
+				run := 1
+				for x+run <= lastNonZero && byte(0x3F)+rowMasks[x+run] == ch {
+					run++
+				}
+				if run >= 4 {
+					fmt.Fprintf(&out, "!%d%c", run, ch)
+				} else {
+					for range run {
+						out.WriteByte(ch)
+					}
+				}
+				x += run
+			}
+		}
+		if band < bands-1 {
+			out.WriteByte('-')
+		}
+	}
+
+	out.WriteString("\x1b\\\x1b[u")
+	writeBlankBox(&out, cols, rows)
 	return out.String()
 }
 

@@ -40,7 +40,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 		Recursive:     false,
 		DynamicAccent: false,
 		ShowArt:       false,
-		ArtMode:       "kitty",
+		ArtMode:       "image",
 		ArtSize:       2,
 		ShowInfo:      true,
 		ShowLyrics:    true,
