@@ -195,8 +195,8 @@ func TestAlbumArtModesRegression(t *testing.T) {
 	if ParseArtMode("braille") != ArtBraille {
 		t.Fatal("expected ParseArtMode(braille) == ArtBraille")
 	}
-	if ParseArtMode("unknown") != ArtHalfBlock {
-		t.Fatal("expected unknown art mode to default to ArtHalfBlock")
+	if ParseArtMode("unknown") != ArtASCII {
+		t.Fatal("expected unknown art mode to default to ArtASCII")
 	}
 }
 

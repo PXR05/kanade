@@ -96,7 +96,7 @@ kanade update --check                 # check for updates
 | `y` | Toggle Lyrics view (`↑` / `↓` or `PgUp` / `PgDn` to scroll unsynced) |
 | `i` | Toggle track info (codec, sample rate, bit depth, output backend) |
 | `t` | Toggle album art |
-| `M` | Cycle art mode (`halfblock`, `quadrant`, `braille`, `shade`, `ascii`, `kitty`) |
+| `M` | Cycle art mode (`ascii`, `halfblock`, `quadrant`, `braille`, `shade`, `kitty`) |
 | `[` / `]` | Resize album art |
 | `D` | Toggle accent color from album art |
 

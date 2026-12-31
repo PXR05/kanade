@@ -9,6 +9,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"math"
 	"os"
 	"strings"
 
@@ -27,7 +28,7 @@ const (
 	ArtShade     ArtMode = "shade"
 )
 
-var ArtModes = []ArtMode{ArtHalfBlock, ArtQuadrant, ArtKitty, ArtBraille, ArtASCII, ArtShade}
+var ArtModes = []ArtMode{ArtASCII, ArtHalfBlock, ArtQuadrant, ArtKitty, ArtBraille, ArtShade}
 
 func isKittyOrGhostty() bool {
 	if os.Getenv("KITTY_WINDOW_ID") != "" || os.Getenv("GHOSTTY_RESOURCES_DIR") != "" {
@@ -68,18 +69,18 @@ func AvailableArtModes() []ArtMode {
 
 func ParseArtMode(s string) ArtMode {
 	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "halfblock", "half":
+		return ArtHalfBlock
 	case "quadrant", "quad", "hq":
 		return ArtQuadrant
 	case "kitty":
 		return ArtKitty
 	case "braille", "dots":
 		return ArtBraille
-	case "ascii", "char", "text":
-		return ArtASCII
 	case "shade", "blocks":
 		return ArtShade
 	default:
-		return ArtHalfBlock
+		return ArtASCII
 	}
 }
 
@@ -90,7 +91,7 @@ func NextArtMode(cur ArtMode) ArtMode {
 			return modes[(i+1)%len(modes)]
 		}
 	}
-	return ArtHalfBlock
+	return ArtASCII
 }
 
 func KittyClearSeq() string {
@@ -127,18 +128,18 @@ func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) Ar
 	dominant := extractDominantColor(img)
 	var rendered string
 	switch mode {
+	case ArtHalfBlock:
+		rendered = renderHalfBlocks(img, cellWidth, cellHeight)
 	case ArtQuadrant:
 		rendered = renderQuadrant(img, cellWidth, cellHeight)
 	case ArtKitty:
 		rendered = renderKitty(img, cellWidth, cellHeight)
 	case ArtBraille:
 		rendered = renderBraille(img, cellWidth, cellHeight)
-	case ArtASCII:
-		rendered = renderRamp(img, cellWidth, cellHeight, []rune(" .:-=+*#%@"))
 	case ArtShade:
-		rendered = renderRamp(img, cellWidth, cellHeight, []rune(" ░▒▓█"))
+		rendered = renderRamp(img, cellWidth, cellHeight, []rune("░▒▓█"), 0.45)
 	default:
-		rendered = renderHalfBlocks(img, cellWidth, cellHeight)
+		rendered = renderRamp(img, cellWidth, cellHeight, []rune(".,:;-=+*ox#%@"), 0.25)
 	}
 	return ArtResult{
 		Rendered:      rendered,
@@ -159,48 +160,11 @@ func renderArtPlaceholder(w, h int) string {
 
 func renderHalfBlocks(img image.Image, cols, rows int) string {
 	bounds := img.Bounds()
-	srcW := bounds.Dx()
-	srcH := bounds.Dy()
-	if srcW <= 0 || srcH <= 0 {
+	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
 		return renderArtPlaceholder(cols, rows)
 	}
 
-	sq := min(srcW, srcH)
-	offX := bounds.Min.X + (srcW-sq)/2
-	offY := bounds.Min.Y + (srcH-sq)/2
-
-	pixW := cols
-	pixH := rows * 2
-
-	sample := func(px, py int) (uint8, uint8, uint8) {
-		x0 := offX + (px*sq)/pixW
-		y0 := offY + (py*sq)/pixH
-		x1 := offX + ((px+1)*sq)/pixW
-		y1 := offY + ((py+1)*sq)/pixH
-		if x1 <= x0 {
-			x1 = x0 + 1
-		}
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		stepX := max((x1-x0)/3, 1)
-		stepY := max((y1-y0)/3, 1)
-
-		var sr, sg, sb, count uint32
-		for y := y0; y < y1 && y < offY+sq; y += stepY {
-			for x := x0; x < x1 && x < offX+sq; x += stepX {
-				r, g, b, _ := img.At(x, y).RGBA()
-				sr += r >> 8
-				sg += g >> 8
-				sb += b >> 8
-				count++
-			}
-		}
-		if count == 0 {
-			return 0, 0, 0
-		}
-		return uint8(sr / count), uint8(sg / count), uint8(sb / count)
-	}
+	sample := sampleSquareRegion(img, cols, rows*2)
 
 	var out strings.Builder
 	out.Grow(rows * cols * 28)
@@ -300,7 +264,7 @@ func renderQuadrant(img image.Image, cols, rows int) string {
 			solidErr := 0
 			for i := range 4 {
 				dr, dg, db := p[i].r-avgR, p[i].g-avgG, p[i].b-avgB
-				solidErr += dr*dr + dg*dg + db*db
+				solidErr += 2*dr*dr + 4*dg*dg + db*db
 			}
 			bestErr = solidErr
 			bestFG = rgb{avgR, avgG, avgB}
@@ -331,7 +295,7 @@ func renderQuadrant(img image.Image, cols, rows int) string {
 						target = fCol
 					}
 					dr, dg, db := p[i].r-target.r, p[i].g-target.g, p[i].b-target.b
-					errSum += dr*dr + dg*dg + db*db
+					errSum += 2*dr*dr + 4*dg*dg + db*db
 				}
 				if errSum < bestErr {
 					bestErr = errSum
@@ -352,20 +316,110 @@ func renderQuadrant(img image.Image, cols, rows int) string {
 	return out.String()
 }
 
-func renderRamp(img image.Image, cols, rows int, ramp []rune) string {
+var bayer4 = [4][4]float64{
+	{-0.46875, 0.03125, -0.34375, 0.15625},
+	{0.28125, -0.21875, 0.40625, -0.09375},
+	{-0.28125, 0.21875, -0.40625, 0.09375},
+	{0.46875, -0.03125, 0.34375, -0.15625},
+}
+
+func pixelLuma(r, g, b uint8) float64 {
+	return 0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)
+}
+
+func lumaBounds(lumas []float64) (float64, float64) {
+	if len(lumas) == 0 {
+		return 0, 255
+	}
+	var hist [256]int
+	for _, l := range lumas {
+		hist[clampInt(int(math.Round(l)), 0, 255)]++
+	}
+	loTarget := max(len(lumas)*2/100, 1)
+	hiTarget := max(len(lumas)*98/100, 1)
+	pLo, pHi := 0, 255
+	acc := 0
+	for i := range 256 {
+		acc += hist[i]
+		if acc >= loTarget {
+			pLo = i
+			break
+		}
+	}
+	acc = 0
+	for i := range 256 {
+		acc += hist[i]
+		if acc >= hiTarget {
+			pHi = i
+			break
+		}
+	}
+	lo := float64(pLo) * 0.65
+	hi := 255.0 - (255.0-float64(pHi))*0.65
+	if hi-lo < 48 {
+		mid := (lo + hi) / 2
+		lo = max(mid-24, 0)
+		hi = min(lo+48, 255)
+		lo = max(hi-48, 0)
+	}
+	return lo, hi
+}
+
+func toneMapLuma(lum, lo, hi float64) float64 {
+	t := (lum - lo) / (hi - lo)
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	return 0.55*math.Pow(t, 0.55) + 0.45*t*t
+}
+
+func liftDarkColor(r, g, b uint8) (uint8, uint8, uint8) {
+	lum := pixelLuma(r, g, b)
+	if lum >= 72 {
+		return r, g, b
+	}
+	t := lum / 72.0
+	boost := (1.0 - t) * (1.0 - t) * 42.0
+	nr := clampInt(int(math.Round(float64(r)+boost)), 0, 255)
+	ng := clampInt(int(math.Round(float64(g)+boost)), 0, 255)
+	nb := clampInt(int(math.Round(float64(b)+boost)), 0, 255)
+	return uint8(nr), uint8(ng), uint8(nb)
+}
+
+func renderRamp(img image.Image, cols, rows int, ramp []rune, ditherAmp float64) string {
 	bounds := img.Bounds()
 	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
 		return renderArtPlaceholder(cols, rows)
 	}
 	sample := sampleSquareRegion(img, cols, rows)
 
+	type px struct{ r, g, b uint8 }
+	pixels := make([]px, cols*rows)
+	lumas := make([]float64, cols*rows)
+	for row := range rows {
+		for col := range cols {
+			r, g, b := sample(col, row)
+			i := row*cols + col
+			pixels[i] = px{r, g, b}
+			lumas[i] = pixelLuma(r, g, b)
+		}
+	}
+	lo, hi := lumaBounds(lumas)
+	maxIdx := float64(len(ramp) - 1)
+
 	var out strings.Builder
 	out.Grow(rows * cols * 22)
 	for row := range rows {
 		for col := range cols {
-			r, g, b := sample(col, row)
-			lum := 0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)
-			idx := clampInt(int(lum*float64(len(ramp)-1)/255.0), 0, len(ramp)-1)
+			i := row*cols + col
+			p := pixels[i]
+			mapped := toneMapLuma(lumas[i], lo, hi)
+			pos := mapped*maxIdx + bayer4[row&3][col&3]*ditherAmp
+			idx := clampInt(int(math.Round(pos)), 0, len(ramp)-1)
+			r, g, b := liftDarkColor(p.r, p.g, p.b)
 			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm%c", r, g, b, ramp[idx])
 		}
 		out.WriteString("\x1b[0m")
@@ -392,71 +446,78 @@ func renderBraille(img image.Image, cols, rows int) string {
 		{0x40, 0x80},
 	}
 
-	type px struct{ r, g, b, l uint8 }
+	type px struct{ r, g, b uint8 }
 	grid := make([]px, pixW*pixH)
+	lumas := make([]float64, pixW*pixH)
 	for y := range pixH {
 		for x := range pixW {
 			r, g, b := sample(x, y)
-			l := uint8(0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b))
-			grid[y*pixW+x] = px{r, g, b, l}
+			i := y*pixW + x
+			grid[i] = px{r, g, b}
+			lumas[i] = pixelLuma(r, g, b)
+		}
+	}
+	lo, hi := lumaBounds(lumas)
+
+	work := make([]float64, pixW*pixH)
+	for i, l := range lumas {
+		work[i] = 0.13 + 0.85*toneMapLuma(l, lo, hi)
+	}
+
+	litMask := make([]bool, pixW*pixH)
+	diffuse := func(x, y int, delta float64) {
+		if x >= 0 && x < pixW && y >= 0 && y < pixH {
+			work[y*pixW+x] += delta
+		}
+	}
+	for y := range pixH {
+		for x := range pixW {
+			i := y*pixW + x
+			oldVal := work[i]
+			var newVal float64
+			if oldVal >= 0.5 {
+				newVal = 1.0
+				litMask[i] = true
+			}
+			errVal := oldVal - newVal
+			diffuse(x+1, y, errVal*(7.0/16.0))
+			diffuse(x-1, y+1, errVal*(3.0/16.0))
+			diffuse(x, y+1, errVal*(5.0/16.0))
+			diffuse(x+1, y+1, errVal*(1.0/16.0))
 		}
 	}
 
 	var out strings.Builder
-	out.Grow(rows * cols * 34)
+	out.Grow(rows * cols * 24)
 	for row := range rows {
 		for col := range cols {
-
-			minL, maxL := uint8(255), uint8(0)
-			for dy := range 4 {
-				py := row*4 + dy
-				for dx := range 2 {
-					l := grid[py*pixW+(col*2+dx)].l
-					if l < minL {
-						minL = l
-					}
-					if l > maxL {
-						maxL = l
-					}
-				}
-			}
-			thresh := uint8((int(minL) + int(maxL)) / 2)
-
 			var mask rune
 			var fr, fg, fb, lit uint32
-			var br, bg, bb, unlit uint32
+			var ar, ag, ab uint32
 			for dy := range 4 {
 				py := row*4 + dy
 				for dx := range 2 {
-					p := grid[py*pixW+(col*2+dx)]
-					if p.l > thresh || (maxL == minL && p.l >= 128) {
+					pxIdx := py*pixW + (col*2 + dx)
+					p := grid[pxIdx]
+					ar += uint32(p.r)
+					ag += uint32(p.g)
+					ab += uint32(p.b)
+					if litMask[pxIdx] {
 						mask |= dotBit[dy][dx]
 						fr += uint32(p.r)
 						fg += uint32(p.g)
 						fb += uint32(p.b)
 						lit++
-					} else {
-						br += uint32(p.r)
-						bg += uint32(p.g)
-						bb += uint32(p.b)
-						unlit++
 					}
 				}
 			}
-			var fcr, fcg, fcb, bcr, bcg, bcb uint8
+			var r, g, b uint8
 			if lit > 0 {
-				fcr, fcg, fcb = uint8(fr/lit), uint8(fg/lit), uint8(fb/lit)
+				r, g, b = liftDarkColor(uint8(fr/lit), uint8(fg/lit), uint8(fb/lit))
+			} else {
+				r, g, b = liftDarkColor(uint8(ar/8), uint8(ag/8), uint8(ab/8))
 			}
-			if unlit > 0 {
-				bcr, bcg, bcb = uint8(br/unlit), uint8(bg/unlit), uint8(bb/unlit)
-			}
-			if lit == 0 {
-				fcr, fcg, fcb = bcr, bcg, bcb
-			}
-			if unlit == 0 {
-				bcr, bcg, bcb = fcr, fcg, fcb
-			}
-			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c", fcr, fcg, fcb, bcr, bcg, bcb, rune(0x2800)+mask)
+			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm%c", r, g, b, rune(0x2800)+mask)
 		}
 		out.WriteString("\x1b[0m")
 		if row < rows-1 {

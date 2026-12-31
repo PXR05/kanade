@@ -89,7 +89,7 @@ func TestNormalizeExtendedFieldsAndCorruptLoad(t *testing.T) {
 	}
 	cfg.Normalize()
 
-	if cfg.ArtMode != "halfblock" || cfg.ArtSize != 20 || cfg.LastPosition != 0 ||
+	if cfg.ArtMode != "ascii" || cfg.ArtSize != 20 || cfg.LastPosition != 0 ||
 		cfg.LastView != "library" || cfg.GroupMode != "flat" || cfg.SortField != "artist" ||
 		cfg.ReplayGain != "off" || len(cfg.LastQueue) != 500 {
 		t.Fatalf("unexpected normalized config: %+v (queue len=%d)", cfg, len(cfg.LastQueue))

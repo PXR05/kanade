@@ -108,7 +108,7 @@ type Model struct {
 
 func NewModel(version string, cfg config.Config, lib *library.Library, player *audio.Player, initialPaths []string) *Model {
 	if ParseArtMode(cfg.ArtMode) == ArtKitty && !SupportsKittyGraphics() {
-		cfg.ArtMode = string(ArtHalfBlock)
+		cfg.ArtMode = string(ArtASCII)
 	}
 	songs := lib.ListSongs()
 	lv := NewLibraryView(songs)

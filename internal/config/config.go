@@ -47,7 +47,7 @@ func Default() Config {
 		Recursive:     true,
 		DynamicAccent: true,
 		ShowArt:       true,
-		ArtMode:       "halfblock",
+		ArtMode:       "ascii",
 		ArtSize:       0,
 		ShowInfo:      false,
 		ShowLyrics:    false,
@@ -120,7 +120,7 @@ func (c *Config) Normalize() {
 	switch c.ArtMode {
 	case "halfblock", "quadrant", "kitty", "braille", "ascii", "shade":
 	default:
-		c.ArtMode = "halfblock"
+		c.ArtMode = "ascii"
 	}
 	c.ArtSize = min(max(c.ArtSize, -6), 20)
 	c.LastPosition = max(c.LastPosition, 0)

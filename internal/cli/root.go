@@ -20,7 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-var Version = "1.0.0"
+var Version = "1.0.1"
 
 func VersionString() string {
 	if config.IsDev() && !strings.HasSuffix(Version, "-dev") {
