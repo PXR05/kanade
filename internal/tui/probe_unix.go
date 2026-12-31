@@ -80,3 +80,7 @@ func probeImageProtocolRaw() (ImageProtocol, int, int) {
 	}
 	return proto, cellW, cellH
 }
+
+func probeCellAspectRaw() float64 {
+	return 0
+}

@@ -90,6 +90,7 @@ type bitPerfectSession struct {
 	sink        bitPerfectSink
 	totalLength time.Duration
 	onEnd       func()
+	onError     func(error)
 
 	mu            sync.Mutex
 	playing       bool
@@ -103,7 +104,7 @@ type bitPerfectSession struct {
 	doneCh        chan struct{}
 }
 
-func newBitPerfectSession(filePath string, sampleRate, channels int, spec pcmSpec, sink bitPerfectSink, totalLength time.Duration, onEnd func()) *bitPerfectSession {
+func newBitPerfectSession(filePath string, sampleRate, channels int, spec pcmSpec, sink bitPerfectSink, totalLength time.Duration, onEnd func(), onError func(error)) *bitPerfectSession {
 	if sampleRate <= 0 {
 		sampleRate = 44100
 	}
@@ -118,6 +119,7 @@ func newBitPerfectSession(filePath string, sampleRate, channels int, spec pcmSpe
 		sink:        sink,
 		totalLength: totalLength,
 		onEnd:       onEnd,
+		onError:     onError,
 	}
 }
 
@@ -376,7 +378,22 @@ func (s *bitPerfectSession) startPipelineLocked(offset time.Duration) error {
 		_ = out.Close()
 		_ = ffCmd.Wait()
 
-		if ctx.Err() != nil || copyErr != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if copyErr != nil {
+			var notifyErr func(error)
+			s.mu.Lock()
+			if s.runID == myID && !s.closed && s.playing {
+				s.baseOffset = s.positionLocked()
+				s.framesWritten.Store(0)
+				s.playing = false
+				notifyErr = s.onError
+			}
+			s.mu.Unlock()
+			if notifyErr != nil {
+				notifyErr(copyErr)
+			}
 			return
 		}
 

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -178,6 +179,28 @@ type wasapiOutput struct {
 	doneCh  chan struct{}
 	mu      sync.Mutex
 	closed  bool
+	lastErr error
+}
+
+func (o *wasapiOutput) setErr(err error) {
+	if err == nil {
+		return
+	}
+	o.mu.Lock()
+	if o.lastErr == nil {
+		o.lastErr = err
+	}
+	o.mu.Unlock()
+}
+
+func (o *wasapiOutput) err() error {
+	o.mu.Lock()
+	err := o.lastErr
+	o.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return errors.New("wasapi output stopped")
 }
 
 func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, channels int, requested pcmSpec) (bitPerfectOutput, error) {
@@ -216,6 +239,7 @@ func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, 
 			return
 		}
 		defer dev.release()
+		devID := dev.id()
 
 		ac, err := dev.activateAudioClient()
 		if err != nil {
@@ -304,7 +328,9 @@ func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, 
 		ready <- initRes{spec: activeSpec}
 
 		var pending []byte
+		lastDevCheck := time.Now()
 		writePeriod := func(data []byte) error {
+			timeouts := 0
 			for {
 				waitRes, werr := windows.WaitForSingleObject(eventHandle, 200)
 				if werr != nil {
@@ -319,6 +345,25 @@ func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, 
 				}
 				if waitRes == uint32(windows.WAIT_OBJECT_0) {
 					break
+				}
+				if waitRes == uint32(windows.WAIT_TIMEOUT) {
+					timeouts++
+					if sink.Device == "" {
+						if id := defaultEndpointID(enum); id != "" && id != devID {
+							return errors.New("default audio device changed")
+						}
+					}
+					if timeouts >= 5 {
+						return errors.New("WASAPI device disconnected")
+					}
+					continue
+				}
+				return fmt.Errorf("WASAPI wait failed: %d", waitRes)
+			}
+			if sink.Device == "" && time.Since(lastDevCheck) >= 500*time.Millisecond {
+				lastDevCheck = time.Now()
+				if id := defaultEndpointID(enum); id != "" && id != devID {
+					return errors.New("default audio device changed")
 				}
 			}
 			ptr, err := rc.getBuffer(bufFrames)
@@ -343,6 +388,7 @@ func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, 
 				pending = append(pending, chunk...)
 				for len(pending) >= periodBytes {
 					if err := writePeriod(pending[:periodBytes]); err != nil {
+						out.setErr(err)
 						return
 					}
 					pending = pending[periodBytes:]
@@ -354,8 +400,9 @@ func openBitPerfectOutput(ctx context.Context, sink bitPerfectSink, sampleRate, 
 					pending = nil
 				}
 				if drainErr == nil {
-
 					_, _ = windows.WaitForSingleObject(eventHandle, 250)
+				} else {
+					out.setErr(drainErr)
 				}
 				ack <- drainErr
 				return
@@ -386,7 +433,7 @@ func (o *wasapiOutput) Write(pcm []byte) error {
 	case <-o.stopCh:
 		return errors.New("wasapi output closed")
 	case <-o.doneCh:
-		return errors.New("wasapi output stopped")
+		return o.err()
 	}
 }
 

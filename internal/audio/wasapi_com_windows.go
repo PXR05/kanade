@@ -17,15 +17,17 @@ var (
 	procCoUninitialize   = modOle32.NewProc("CoUninitialize")
 	procCoCreateInstance = modOle32.NewProc("CoCreateInstance")
 	procPropVariantClear = modOle32.NewProc("PropVariantClear")
+	procCoTaskMemFree    = modOle32.NewProc("CoTaskMemFree")
 )
 
 var (
-	clsidMMDeviceEnumerator = windows.GUID{Data1: 0xbcde0395, Data2: 0xe52f, Data3: 0x467c, Data4: [8]byte{0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}}
-	iidIMMDeviceEnumerator  = windows.GUID{Data1: 0xa95664d2, Data2: 0x9614, Data3: 0x4f35, Data4: [8]byte{0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}}
-	iidIAudioClient         = windows.GUID{Data1: 0x1cb9ad4c, Data2: 0xdbfa, Data3: 0x4c32, Data4: [8]byte{0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}}
-	iidIAudioRenderClient   = windows.GUID{Data1: 0xf294acfc, Data2: 0x3146, Data3: 0x4483, Data4: [8]byte{0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}}
-	iidIAudioEndpointVolume = windows.GUID{Data1: 0x5cdf2c82, Data2: 0x841e, Data3: 0x4546, Data4: [8]byte{0x97, 0x22, 0x0c, 0xf7, 0x40, 0x78, 0x22, 0x9a}}
-	ksDataFormatSubtypePCM  = windows.GUID{Data1: 0x00000001, Data2: 0x0000, Data3: 0x0010, Data4: [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
+	clsidMMDeviceEnumerator      = windows.GUID{Data1: 0xbcde0395, Data2: 0xe52f, Data3: 0x467c, Data4: [8]byte{0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}}
+	iidIMMDeviceEnumerator       = windows.GUID{Data1: 0xa95664d2, Data2: 0x9614, Data3: 0x4f35, Data4: [8]byte{0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}}
+	iidIAudioClient              = windows.GUID{Data1: 0x1cb9ad4c, Data2: 0xdbfa, Data3: 0x4c32, Data4: [8]byte{0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}}
+	iidIAudioRenderClient        = windows.GUID{Data1: 0xf294acfc, Data2: 0x3146, Data3: 0x4483, Data4: [8]byte{0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}}
+	iidIAudioEndpointVolume      = windows.GUID{Data1: 0x5cdf2c82, Data2: 0x841e, Data3: 0x4546, Data4: [8]byte{0x97, 0x22, 0x0c, 0xf7, 0x40, 0x78, 0x22, 0x9a}}
+	ksDataFormatSubtypePCM       = windows.GUID{Data1: 0x00000001, Data2: 0x0000, Data3: 0x0010, Data4: [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
+	ksDataFormatSubtypeIEEEFloat = windows.GUID{Data1: 0x00000003, Data2: 0x0000, Data3: 0x0010, Data4: [8]byte{0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
 )
 
 type propertyKey struct {
@@ -39,19 +41,23 @@ var pkeyDeviceFriendlyName = propertyKey{
 }
 
 const (
-	coinitMultithreaded             = 0x0
-	clsctxAll                       = 0x1 | 0x2 | 0x4 | 0x10
-	eRender                         = 0
-	eConsole                        = 0
-	deviceStateActive               = 0x1
-	stgmRead                        = 0x0
-	vtLPWSTR                        = 31
-	waveFormatExtensibleTag         = 0xfffe
-	audclntShareModeExclusive       = 1
-	audclntStreamFlagsEventCallback = 0x00040000
-	audclntErrBufferSizeNotAligned  = 0x88890019
-	rpcEChangedMode                 = 0x80010106
-	reftimesPerSec                  = 10000000
+	coinitMultithreaded              = 0x0
+	clsctxAll                        = 0x1 | 0x2 | 0x4 | 0x10
+	eRender                          = 0
+	eConsole                         = 0
+	deviceStateActive                = 0x1
+	stgmRead                         = 0x0
+	vtLPWSTR                         = 31
+	waveFormatExtensibleTag          = 0xfffe
+	audclntShareModeShared           = 0
+	audclntShareModeExclusive        = 1
+	audclntStreamFlagsEventCallback  = 0x00040000
+	audclntStreamFlagsNoPersist      = 0x00080000
+	audclntStreamFlagsAutoConvertPCM = 0x80000000
+	audclntStreamFlagsSrcDefaultQual = 0x08000000
+	audclntErrBufferSizeNotAligned   = 0x88890019
+	rpcEChangedMode                  = 0x80010106
+	reftimesPerSec                   = 10000000
 )
 
 type waveFormatExtensible struct {
@@ -251,6 +257,27 @@ func (d *immDevice) activateEndpointVolume() (*iAudioEndpointVolume, error) {
 	return epv, nil
 }
 
+func (d *immDevice) id() string {
+	var ptr *uint16
+	hr, _, _ := syscall.SyscallN(d.vtbl.GetId, uintptr(unsafe.Pointer(d)), uintptr(unsafe.Pointer(&ptr)))
+	if uint32(hr) != 0 || ptr == nil {
+		return ""
+	}
+	defer func() {
+		_, _, _ = procCoTaskMemFree.Call(uintptr(unsafe.Pointer(ptr)))
+	}()
+	return windows.UTF16PtrToString(ptr)
+}
+
+func defaultEndpointID(enum *immDeviceEnumerator) string {
+	dev, err := enum.getDefaultAudioEndpoint()
+	if err != nil || dev == nil {
+		return ""
+	}
+	defer dev.release()
+	return dev.id()
+}
+
 func (d *immDevice) friendlyName() string {
 	var ps *iPropertyStore
 	hr, _, _ := syscall.SyscallN(d.vtbl.OpenPropertyStore, uintptr(unsafe.Pointer(d)), stgmRead, uintptr(unsafe.Pointer(&ps)))
@@ -329,6 +356,45 @@ func (ac *iAudioClient) initializeExclusive(hnsDuration int64, wfx *waveFormatEx
 	}
 	runtime.KeepAlive(wfx)
 	return uint32(hr)
+}
+
+func (ac *iAudioClient) initializeShared(hnsDuration int64, wfx *waveFormatExtensible) uint32 {
+	flags := uintptr(audclntStreamFlagsEventCallback | audclntStreamFlagsNoPersist | audclntStreamFlagsAutoConvertPCM | audclntStreamFlagsSrcDefaultQual)
+	var hr uintptr
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		hr, _, _ = syscall.SyscallN(ac.vtbl.Initialize,
+			uintptr(unsafe.Pointer(ac)),
+			audclntShareModeShared,
+			flags,
+			uintptr(hnsDuration),
+			0,
+			uintptr(unsafe.Pointer(wfx)),
+			0,
+		)
+	} else {
+		hr, _, _ = syscall.SyscallN(ac.vtbl.Initialize,
+			uintptr(unsafe.Pointer(ac)),
+			audclntShareModeShared,
+			flags,
+			uintptr(hnsDuration),
+			uintptr(hnsDuration>>32),
+			0,
+			0,
+			uintptr(unsafe.Pointer(wfx)),
+			0,
+		)
+	}
+	runtime.KeepAlive(wfx)
+	return uint32(hr)
+}
+
+func (ac *iAudioClient) getCurrentPadding() (uint32, error) {
+	var frames uint32
+	hr, _, _ := syscall.SyscallN(ac.vtbl.GetCurrentPadding, uintptr(unsafe.Pointer(ac)), uintptr(unsafe.Pointer(&frames)))
+	if uint32(hr) != 0 {
+		return 0, fmt.Errorf("IAudioClient::GetCurrentPadding failed: 0x%08x", uint32(hr))
+	}
+	return frames, nil
 }
 
 func (ac *iAudioClient) getBufferSize() (uint32, error) {

@@ -14,7 +14,6 @@ import (
 
 	"github.com/gopxl/beep/v2"
 	"github.com/gopxl/beep/v2/effects"
-	"github.com/gopxl/beep/v2/speaker"
 )
 
 const (
@@ -38,7 +37,7 @@ var (
 func initSpeaker() error {
 	speakerInitOnce.Do(func() {
 		bufSize := outputSampleRate.N(time.Second / 10)
-		if err := speaker.Init(outputSampleRate, bufSize); err != nil {
+		if err := outputInit(outputSampleRate, bufSize); err != nil {
 			speakerInitErr = fmt.Errorf("failed to initialize audio output: %w", err)
 		}
 	})
@@ -82,6 +81,7 @@ type Player struct {
 	preloadMu     sync.Mutex
 	closed        atomic.Bool
 	playbackDone  chan struct{}
+	playbackErr   chan error
 	generation    atomic.Uint64
 }
 
@@ -99,9 +99,9 @@ func (p *Player) SetReplayGainDB(db float64) {
 	defer p.mu.Unlock()
 	p.replayGainDB = db
 	if p.volume != nil {
-		speaker.Lock()
+		outputLock()
 		p.applyVolumeLocked()
-		speaker.Unlock()
+		outputUnlock()
 	}
 }
 
@@ -230,6 +230,7 @@ func NewPlayer(initialVolume float64) *Player {
 		volumeLevel:   initialVolume,
 		preMuteVolume: max(initialVolume, 0.5),
 		playbackDone:  make(chan struct{}, 1),
+		playbackErr:   make(chan error, 1),
 	}
 }
 
@@ -305,7 +306,7 @@ func (p *Player) Load(filePath string) error {
 	}
 
 	p.generation.Add(1)
-	speaker.Clear()
+	outputClear()
 	if p.streamer != nil {
 		_ = p.streamer.Close()
 		p.streamer = nil
@@ -357,7 +358,7 @@ func (p *Player) Load(filePath string) error {
 		default:
 		}
 	}))
-	speaker.Play(seq)
+	outputPlay(seq)
 
 	return nil
 }
@@ -429,7 +430,7 @@ func (p *Player) loadBitPerfect(filePath string, sink bitPerfectSink) error {
 
 	gen := p.generation.Add(1)
 	if p.speakerReady {
-		speaker.Clear()
+		outputClear()
 	}
 	if p.streamer != nil {
 		_ = p.streamer.Close()
@@ -447,6 +448,15 @@ func (p *Player) loadBitPerfect(filePath string, sink bitPerfectSink) error {
 		p.isPlaying.Store(false)
 		select {
 		case p.playbackDone <- struct{}{}:
+		default:
+		}
+	}, func(err error) {
+		if p.generation.Load() != gen {
+			return
+		}
+		p.isPlaying.Store(false)
+		select {
+		case p.playbackErr <- err:
 		default:
 		}
 	})
@@ -487,9 +497,9 @@ func (p *Player) Play() error {
 	if p.ctrl == nil {
 		return errors.New("no track loaded")
 	}
-	speaker.Lock()
+	outputLock()
 	p.ctrl.Paused = false
-	speaker.Unlock()
+	outputUnlock()
 	p.isPlaying.Store(true)
 	return nil
 }
@@ -519,9 +529,9 @@ func (p *Player) Pause() error {
 	if p.ctrl == nil {
 		return errors.New("no track loaded")
 	}
-	speaker.Lock()
+	outputLock()
 	p.ctrl.Paused = true
-	speaker.Unlock()
+	outputUnlock()
 	p.isPlaying.Store(false)
 	return nil
 }
@@ -558,10 +568,10 @@ func (p *Player) TogglePlayPause() (bool, error) {
 	if p.ctrl == nil {
 		return false, errors.New("no track loaded")
 	}
-	speaker.Lock()
+	outputLock()
 	p.ctrl.Paused = !p.ctrl.Paused
 	playing := !p.ctrl.Paused
-	speaker.Unlock()
+	outputUnlock()
 	p.isPlaying.Store(playing)
 	return playing, nil
 }
@@ -587,12 +597,12 @@ func (p *Player) Stop() error {
 	if p.closed.Load() || p.streamer == nil {
 		return nil
 	}
-	speaker.Lock()
+	outputLock()
 	if p.ctrl != nil {
 		p.ctrl.Paused = true
 	}
 	_ = p.streamer.Seek(0)
-	speaker.Unlock()
+	outputUnlock()
 	p.isPlaying.Store(false)
 	p.drainDone()
 	return nil
@@ -632,9 +642,9 @@ func (p *Player) Seek(position time.Duration) error {
 		samplePos = max(0, maxSamples-1)
 	}
 
-	speaker.Lock()
+	outputLock()
 	err := p.streamer.Seek(samplePos)
-	speaker.Unlock()
+	outputUnlock()
 	return err
 }
 
@@ -661,9 +671,9 @@ func (p *Player) SetVolume(v float64) {
 		p.muted = true
 	}
 	if p.volume != nil {
-		speaker.Lock()
+		outputLock()
 		p.applyVolumeLocked()
-		speaker.Unlock()
+		outputUnlock()
 	}
 }
 
@@ -681,9 +691,9 @@ func (p *Player) ToggleMute() bool {
 		p.muted = true
 	}
 	if p.volume != nil {
-		speaker.Lock()
+		outputLock()
 		p.applyVolumeLocked()
-		speaker.Unlock()
+		outputUnlock()
 	}
 	return p.muted
 }
@@ -771,10 +781,15 @@ func (p *Player) DoneChan() <-chan struct{} {
 	return p.playbackDone
 }
 
+func (p *Player) ErrChan() <-chan error {
+	return p.playbackErr
+}
+
 func (p *Player) drainDone() {
 	for {
 		select {
 		case <-p.playbackDone:
+		case <-p.playbackErr:
 		default:
 			return
 		}
@@ -792,7 +807,7 @@ func (p *Player) Close() error {
 	pre := p.preloaded
 	p.preloaded = nil
 	if p.speakerReady {
-		speaker.Clear()
+		outputClear()
 	}
 	p.isPlaying.Store(false)
 	var err error

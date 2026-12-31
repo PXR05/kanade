@@ -53,9 +53,10 @@ func isKittyOrGhostty() bool {
 }
 
 var (
-	probedProtocol ImageProtocol
-	probedCellW    int
-	probedCellH    int
+	probedProtocol   ImageProtocol
+	probedCellW      int
+	probedCellH      int
+	probedCellAspect float64
 )
 
 func ProbeImageProtocol() ImageProtocol {
@@ -63,6 +64,14 @@ func ProbeImageProtocol() ImageProtocol {
 	if cw > 0 && ch > 0 {
 		probedCellW = cw
 		probedCellH = ch
+	}
+	if aspect := probeCellAspectRaw(); aspect > 0 {
+		probedCellAspect = aspect
+	} else if cw > 0 && ch > 0 && !(cw == 10 && ch == 20) {
+		a := float64(ch) / float64(cw)
+		if a >= 1.2 && a <= 4.0 {
+			probedCellAspect = a
+		}
 	}
 	if envProto := detectImageProtocolEnv(); envProto != ProtoNone {
 		probedProtocol = envProto
@@ -72,9 +81,19 @@ func ProbeImageProtocol() ImageProtocol {
 	return probedProtocol
 }
 
+func cellAspectRatio() float64 {
+	if probedCellAspect >= 1.2 && probedCellAspect <= 4.0 {
+		return probedCellAspect
+	}
+	return 2.15
+}
+
 func cellPixelSize() (int, int) {
 	if probedCellW > 0 && probedCellH > 0 {
 		return probedCellW, probedCellH
+	}
+	if os.Getenv("WT_SESSION") != "" {
+		return 10, 20
 	}
 	return 8, 16
 }
@@ -818,19 +837,18 @@ func renderSixel(img image.Image, cols, rows int) (string, string) {
 	}
 
 	cellW, cellH := cellPixelSize()
-	boxW := cols * cellW
-	boxH := rows * cellH
-	sq := clampInt(min(boxW, boxH), 64, 768)
-	if rem := sq % 6; rem != 0 {
-		sq -= rem
+	pixW := max(cols*cellW, 64)
+	pixH := max(rows*cellH, 64)
+	if m := max(pixW, pixH); m > 1536 {
+		pixW = pixW * 1536 / m
+		pixH = pixH * 1536 / m
 	}
-	if sq < 6 {
-		sq = 6
+	if rem := pixH % 6; rem != 0 {
+		pixH -= rem
 	}
-	pixW := sq
-	pixH := sq
-	padX := max((boxW-pixW)/2, 0)
-	rasterW := pixW + padX
+	if pixH < 6 {
+		pixH = 6
+	}
 
 	sample := sampleSquareRegion(img, pixW, pixH)
 	buf := make([][3]float64, pixW*pixH)
@@ -876,7 +894,7 @@ func renderSixel(img image.Image, cols, rows int) (string, string) {
 
 	var out strings.Builder
 	out.Grow(pixW*pixH/2 + 512)
-	fmt.Fprintf(&out, "\x1bP9;1;0q\"1;1;%d;%d", rasterW, pixH)
+	fmt.Fprintf(&out, "\x1bP9;1;0q\"1;1;%d;%d", pixW, pixH)
 
 	for ci := range 216 {
 		if !used[ci] {
@@ -927,11 +945,6 @@ func renderSixel(img image.Image, cols, rows int) (string, string) {
 			}
 			firstColor = false
 			fmt.Fprintf(&out, "#%d", ci)
-			if padX >= 4 {
-				fmt.Fprintf(&out, "!%d?", padX)
-			} else if padX > 0 {
-				out.WriteString(strings.Repeat("?", padX))
-			}
 
 			x := 0
 			for x <= lastNonZero {

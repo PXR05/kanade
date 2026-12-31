@@ -77,10 +77,90 @@ func (m *Model) requestBitPerfect(enabled bool) {
 	m.bpConfirmAccept = false
 }
 
+func (m *Model) fallbackFromBitPerfect(reason string, pos time.Duration, resume bool) bool {
+	m.cfg.BitPerfect = false
+	m.player.SetBitPerfect(false)
+	cur := m.queue.Current()
+	recovered := true
+	if cur != nil {
+		if err := m.player.Load(cur.Path); err != nil {
+			m.saveConfig()
+			m.setStatus("Bit-Perfect off ("+reason+"); reload failed: "+err.Error(), true)
+			return false
+		}
+		if pos > 0 {
+			if dur := m.player.Duration(); dur <= 0 || pos < dur {
+				_ = m.player.Seek(pos)
+			}
+		}
+		if resume {
+			if err := m.player.Play(); err != nil {
+				m.saveConfig()
+				m.setStatus("Bit-Perfect off ("+reason+"); play failed: "+err.Error(), true)
+				return false
+			}
+		}
+		m.preloadNextTrack()
+	}
+	m.saveConfig()
+	m.setStatus("Bit-Perfect off ("+reason+")", true)
+	return recovered
+}
+
+func (m *Model) handlePlaybackError(err error) {
+	if err == nil {
+		return
+	}
+	cur := m.queue.Current()
+	if cur == nil {
+		if m.player.BitPerfect() {
+			m.fallbackFromBitPerfect(err.Error(), 0, false)
+		}
+		return
+	}
+	pos := m.player.Position()
+	if m.player.BitPerfect() {
+		if m.player.AudioDevice() == "" {
+			if lerr := m.player.Load(cur.Path); lerr == nil {
+				if pos > 0 {
+					if dur := m.player.Duration(); dur <= 0 || pos < dur {
+						_ = m.player.Seek(pos)
+					}
+				}
+				if perr := m.player.Play(); perr == nil {
+					m.setStatus("Audio device changed, resumed Bit-Perfect", false)
+					return
+				}
+			}
+		}
+		m.fallbackFromBitPerfect(err.Error(), pos, true)
+		return
+	}
+	m.setStatus("Playback error: "+err.Error(), true)
+}
+
+func (m *Model) togglePlayPause() {
+	wasPlaying := m.player.IsPlaying()
+	pos := m.player.Position()
+	if _, err := m.player.TogglePlayPause(); err != nil {
+		if m.player.BitPerfect() && !wasPlaying {
+			m.fallbackFromBitPerfect(err.Error(), pos, true)
+			return
+		}
+		m.setStatus("Playback failed: "+err.Error(), true)
+	}
+}
+
 func (m *Model) setBitPerfect(enabled bool) {
+	wasPlaying := m.player.IsPlaying()
+	pos := m.player.Position()
 	m.cfg.BitPerfect = enabled
 	m.player.SetBitPerfect(enabled)
 	if err := m.reloadCurrentTrackPreservingState(); err != nil {
+		if enabled {
+			m.fallbackFromBitPerfect(err.Error(), pos, wasPlaying)
+			return
+		}
 		m.setStatus("Bit-Perfect reload failed: "+err.Error(), true)
 		m.saveConfig()
 		return
@@ -106,12 +186,13 @@ func (m *Model) setAudioDevice(dev string) {
 	if strings.EqualFold(dev, "auto") {
 		dev = ""
 	}
+	wasPlaying := m.player.IsPlaying()
+	pos := m.player.Position()
 	m.cfg.AudioDevice = dev
 	m.player.SetAudioDevice(dev)
 	if m.player.BitPerfect() {
 		if err := m.reloadCurrentTrackPreservingState(); err != nil {
-			m.setStatus("Device switch failed: "+err.Error(), true)
-			m.saveConfig()
+			m.fallbackFromBitPerfect(err.Error(), pos, wasPlaying)
 			return
 		}
 	}
@@ -217,12 +298,23 @@ func (m *Model) playSong(song library.Song, switchToPlayer bool) tea.Cmd {
 	m.queue.Select(song)
 	m.applyReplayGain(song.Path)
 	if err := m.player.Load(song.Path); err != nil {
-		m.setStatus("Load failed: "+err.Error(), true)
-		return nil
-	}
-	if err := m.player.Play(); err != nil {
-		m.setStatus("Playback failed: "+err.Error(), true)
-		return nil
+		if m.player.BitPerfect() {
+			if !m.fallbackFromBitPerfect(err.Error(), 0, true) {
+				return nil
+			}
+		} else {
+			m.setStatus("Load failed: "+err.Error(), true)
+			return nil
+		}
+	} else if err := m.player.Play(); err != nil {
+		if m.player.BitPerfect() {
+			if !m.fallbackFromBitPerfect(err.Error(), 0, true) {
+				return nil
+			}
+		} else {
+			m.setStatus("Playback failed: "+err.Error(), true)
+			return nil
+		}
 	}
 	if switchToPlayer {
 		m.prevView = m.view
@@ -253,7 +345,10 @@ func (m *Model) restoreSongPaused(song library.Song, posSec int) tea.Cmd {
 func (m *Model) handleExternalControl(msg externalControlMsg) (tea.Model, tea.Cmd) {
 	switch msg.action {
 	case "play":
-		_ = m.player.Play()
+		pos := m.player.Position()
+		if err := m.player.Play(); err != nil && m.player.BitPerfect() {
+			m.fallbackFromBitPerfect(err.Error(), pos, true)
+		}
 	case "pause":
 		_ = m.player.Pause()
 	case "playpause":
@@ -263,7 +358,7 @@ func (m *Model) handleExternalControl(msg externalControlMsg) (tea.Model, tea.Cm
 			}
 			return m, nil
 		}
-		_, _ = m.player.TogglePlayPause()
+		m.togglePlayPause()
 	case "stop":
 		_ = m.player.Stop()
 	case "next":

@@ -28,6 +28,7 @@ const (
 type (
 	tickMsg          time.Time
 	trackEndedMsg    struct{}
+	playbackErrMsg   struct{ err error }
 	updateCheckedMsg struct {
 		info *updater.Info
 		err  error
@@ -149,6 +150,7 @@ func (m *Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{
 		m.tickCmd(),
 		m.waitTrackEndCmd(),
+		m.waitPlaybackErrCmd(),
 		m.checkUpdateCmd(false),
 	}
 	if len(m.initialPaths) > 0 {
@@ -182,6 +184,14 @@ func (m *Model) waitTrackEndCmd() tea.Cmd {
 	return func() tea.Msg {
 		<-done
 		return trackEndedMsg{}
+	}
+}
+
+func (m *Model) waitPlaybackErrCmd() tea.Cmd {
+	errCh := m.player.ErrChan()
+	return func() tea.Msg {
+		err := <-errCh
+		return playbackErrMsg{err: err}
 	}
 }
 
@@ -220,8 +230,7 @@ func (m *Model) theme() Theme {
 }
 
 func (m *Model) artDimensions() (int, int) {
-
-	const cellAspect = 2.15
+	cellAspect := cellAspectRatio()
 
 	reserve := 11
 	if m.cfg.ShowInfo {
@@ -354,6 +363,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.playSong(next, false))
 		}
 		return m, tea.Batch(cmds...)
+
+	case playbackErrMsg:
+		m.handlePlaybackError(msg.err)
+		return m, m.waitPlaybackErrCmd()
 
 	case updateCheckedMsg:
 		if msg.err != nil {

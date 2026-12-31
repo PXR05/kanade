@@ -148,7 +148,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		_, _ = m.player.TogglePlayPause()
+		m.togglePlayPause()
 		return m, nil
 
 	case "n", "shift+right":
