@@ -207,6 +207,7 @@ func (m *Model) resetAndLoadTrackMedia(song library.Song) tea.Cmd {
 	m.artCacheMode = mode
 	m.artRawBytes = nil
 	m.artRendered = ""
+	m.artOverlay = ""
 	m.lyrics = nil
 	m.lyricsScroll = 0
 	return m.loadArtAndLyricsCmd(song, artW, artH, mode)

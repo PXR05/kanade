@@ -20,7 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-var Version = "1.0.2"
+var Version = "1.0.3"
 
 func VersionString() string {
 	if config.IsDev() && !strings.HasSuffix(Version, "-dev") {
@@ -101,6 +101,7 @@ func Execute(args []string) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	tui.ProbeImageProtocol()
 	model := tui.NewModel(VersionString(), cfg, lib, player, paths)
 	p := tea.NewProgram(
 		model,

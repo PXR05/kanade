@@ -52,7 +52,34 @@ func isKittyOrGhostty() bool {
 	return prog == "kitty" || prog == "ghostty"
 }
 
-func DetectImageProtocol() ImageProtocol {
+var (
+	probedProtocol ImageProtocol
+	probedCellW    int
+	probedCellH    int
+)
+
+func ProbeImageProtocol() ImageProtocol {
+	proto, cw, ch := probeImageProtocolRaw()
+	if cw > 0 && ch > 0 {
+		probedCellW = cw
+		probedCellH = ch
+	}
+	if envProto := detectImageProtocolEnv(); envProto != ProtoNone {
+		probedProtocol = envProto
+		return envProto
+	}
+	probedProtocol = proto
+	return probedProtocol
+}
+
+func cellPixelSize() (int, int) {
+	if probedCellW > 0 && probedCellH > 0 {
+		return probedCellW, probedCellH
+	}
+	return 8, 16
+}
+
+func detectImageProtocolEnv() ImageProtocol {
 	if isKittyOrGhostty() {
 		return ProtoKitty
 	}
@@ -78,6 +105,13 @@ func DetectImageProtocol() ImageProtocol {
 		return ProtoSixel
 	}
 	return ProtoNone
+}
+
+func DetectImageProtocol() ImageProtocol {
+	if proto := detectImageProtocolEnv(); proto != ProtoNone {
+		return proto
+	}
+	return probedProtocol
 }
 
 func SupportsImageGraphics() bool {
@@ -134,9 +168,33 @@ func KittyClearSeq() string {
 	return "\x1b_Ga=d,d=a,q=2\x1b\\"
 }
 
+const artOverlayMarker = "\x1b]9999;kanade-art\x07"
+
 type ArtResult struct {
 	Rendered      string
+	Overlay       string
 	DominantColor string
+}
+
+func placeArtOverlay(body, overlay string) (string, string) {
+	if !strings.Contains(body, artOverlayMarker) {
+		return body, ""
+	}
+	lines := strings.Split(body, "\n")
+	row, col := 0, 0
+	for i, line := range lines {
+		if idx := strings.Index(line, artOverlayMarker); idx >= 0 {
+			row = i + 1
+			col = lipgloss.Width(line[:idx]) + 1
+			lines[i] = line[:idx] + line[idx+len(artOverlayMarker):]
+			break
+		}
+	}
+	clean := strings.Join(lines, "\n")
+	if overlay == "" || row <= 0 || col <= 0 {
+		return clean, ""
+	}
+	return clean, fmt.Sprintf("\x1b[s\x1b[%d;%dH%s\x1b[u", row, col, overlay)
 }
 
 func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) ArtResult {
@@ -162,7 +220,7 @@ func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) Ar
 	}
 
 	dominant := extractDominantColor(img)
-	var rendered string
+	var rendered, overlay string
 	switch mode {
 	case ArtHalfBlock:
 		rendered = renderHalfBlocks(img, cellWidth, cellHeight)
@@ -171,7 +229,7 @@ func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) Ar
 	case ArtSextant:
 		rendered = renderSextant(img, cellWidth, cellHeight)
 	case ArtImage:
-		rendered = renderImage(img, cellWidth, cellHeight)
+		rendered, overlay = renderImage(img, cellWidth, cellHeight)
 	case ArtBraille:
 		rendered = renderBraille(img, cellWidth, cellHeight)
 	case ArtShade:
@@ -181,6 +239,7 @@ func RenderAlbumArt(imgBytes []byte, cellWidth, cellHeight int, mode ArtMode) Ar
 	}
 	return ArtResult{
 		Rendered:      rendered,
+		Overlay:       overlay,
 		DominantColor: AdjustForContrast(dominant),
 	}
 }
@@ -484,78 +543,70 @@ func renderBraille(img image.Image, cols, rows int) string {
 		{0x40, 0x80},
 	}
 
-	type px struct{ r, g, b uint8 }
+	type px struct{ r, g, b, l uint8 }
 	grid := make([]px, pixW*pixH)
-	lumas := make([]float64, pixW*pixH)
 	for y := range pixH {
 		for x := range pixW {
 			r, g, b := sample(x, y)
-			i := y*pixW + x
-			grid[i] = px{r, g, b}
-			lumas[i] = pixelLuma(r, g, b)
-		}
-	}
-	lo, hi := lumaBounds(lumas)
-
-	work := make([]float64, pixW*pixH)
-	for i, l := range lumas {
-		work[i] = 0.13 + 0.85*toneMapLuma(l, lo, hi)
-	}
-
-	litMask := make([]bool, pixW*pixH)
-	diffuse := func(x, y int, delta float64) {
-		if x >= 0 && x < pixW && y >= 0 && y < pixH {
-			work[y*pixW+x] += delta
-		}
-	}
-	for y := range pixH {
-		for x := range pixW {
-			i := y*pixW + x
-			oldVal := work[i]
-			var newVal float64
-			if oldVal >= 0.5 {
-				newVal = 1.0
-				litMask[i] = true
-			}
-			errVal := oldVal - newVal
-			diffuse(x+1, y, errVal*(7.0/16.0))
-			diffuse(x-1, y+1, errVal*(3.0/16.0))
-			diffuse(x, y+1, errVal*(5.0/16.0))
-			diffuse(x+1, y+1, errVal*(1.0/16.0))
+			l := uint8(0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b))
+			grid[y*pixW+x] = px{r, g, b, l}
 		}
 	}
 
 	var out strings.Builder
-	out.Grow(rows * cols * 24)
+	out.Grow(rows * cols * 34)
 	for row := range rows {
 		for col := range cols {
-			var mask rune
-			var fr, fg, fb, lit uint32
-			var ar, ag, ab uint32
+			minL, maxL := uint8(255), uint8(0)
 			for dy := range 4 {
 				py := row*4 + dy
 				for dx := range 2 {
-					pxIdx := py*pixW + (col*2 + dx)
-					p := grid[pxIdx]
-					ar += uint32(p.r)
-					ag += uint32(p.g)
-					ab += uint32(p.b)
-					if litMask[pxIdx] {
+					l := grid[py*pixW+(col*2+dx)].l
+					if l < minL {
+						minL = l
+					}
+					if l > maxL {
+						maxL = l
+					}
+				}
+			}
+			thresh := uint8((int(minL) + int(maxL)) / 2)
+
+			var mask rune
+			var fr, fg, fb, lit uint32
+			var br, bg, bb, unlit uint32
+			for dy := range 4 {
+				py := row*4 + dy
+				for dx := range 2 {
+					p := grid[py*pixW+(col*2+dx)]
+					if p.l > thresh || (maxL == minL && p.l >= 128) {
 						mask |= dotBit[dy][dx]
 						fr += uint32(p.r)
 						fg += uint32(p.g)
 						fb += uint32(p.b)
 						lit++
+					} else {
+						br += uint32(p.r)
+						bg += uint32(p.g)
+						bb += uint32(p.b)
+						unlit++
 					}
 				}
 			}
-			var r, g, b uint8
+			var fcr, fcg, fcb, bcr, bcg, bcb uint8
 			if lit > 0 {
-				r, g, b = liftDarkColor(uint8(fr/lit), uint8(fg/lit), uint8(fb/lit))
-			} else {
-				r, g, b = liftDarkColor(uint8(ar/8), uint8(ag/8), uint8(ab/8))
+				fcr, fcg, fcb = uint8(fr/lit), uint8(fg/lit), uint8(fb/lit)
 			}
-			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm%c", r, g, b, rune(0x2800)+mask)
+			if unlit > 0 {
+				bcr, bcg, bcb = uint8(br/unlit), uint8(bg/unlit), uint8(bb/unlit)
+			}
+			if lit == 0 {
+				fcr, fcg, fcb = bcr, bcg, bcb
+			}
+			if unlit == 0 {
+				bcr, bcg, bcb = fcr, fcg, fcb
+			}
+			fmt.Fprintf(&out, "\x1b[38;2;%d;%d;%dm\x1b[48;2;%d;%d;%dm%c", fcr, fcg, fcb, bcr, bcg, bcb, rune(0x2800)+mask)
 		}
 		out.WriteString("\x1b[0m")
 		if row < rows-1 {
@@ -663,16 +714,16 @@ func renderSextant(img image.Image, cols, rows int) string {
 	return out.String()
 }
 
-func renderImage(img image.Image, cols, rows int) string {
+func renderImage(img image.Image, cols, rows int) (string, string) {
 	switch DetectImageProtocol() {
 	case ProtoKitty:
-		return renderKitty(img, cols, rows)
+		return renderKitty(img, cols, rows), ""
 	case ProtoITerm2:
 		return renderITerm2(img, cols, rows)
 	case ProtoSixel:
 		return renderSixel(img, cols, rows)
 	default:
-		return renderHalfBlocks(img, cols, rows)
+		return renderHalfBlocks(img, cols, rows), ""
 	}
 }
 
@@ -744,32 +795,42 @@ func renderKitty(img image.Image, cols, rows int) string {
 	return out.String()
 }
 
-func renderITerm2(img image.Image, cols, rows int) string {
+func renderITerm2(img image.Image, cols, rows int) (string, string) {
 	pngBytes, ok := encodeSquarePNG(img, 320)
 	if !ok {
-		return renderHalfBlocks(img, cols, rows)
+		return renderHalfBlocks(img, cols, rows), ""
 	}
 
 	encoded := base64.StdEncoding.EncodeToString(pngBytes)
-	var out strings.Builder
-	out.Grow(len(encoded) + rows*(cols+2) + 128)
-	fmt.Fprintf(&out, "\x1b[s\x1b]1337;File=inline=1;size=%d;width=%d;height=%d;preserveAspectRatio=1:%s\x07\x1b[u",
+	overlay := fmt.Sprintf("\x1b]1337;File=inline=1;size=%d;width=%d;height=%d;preserveAspectRatio=1:%s\x07",
 		len(pngBytes), cols, rows, encoded)
-	writeBlankBox(&out, cols, rows)
-	return out.String()
+	var box strings.Builder
+	box.Grow(len(artOverlayMarker) + rows*(cols+1))
+	box.WriteString(artOverlayMarker)
+	writeBlankBox(&box, cols, rows)
+	return box.String(), overlay
 }
 
-func renderSixel(img image.Image, cols, rows int) string {
+func renderSixel(img image.Image, cols, rows int) (string, string) {
 	bounds := img.Bounds()
 	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
-		return renderArtPlaceholder(cols, rows)
+		return renderArtPlaceholder(cols, rows), ""
 	}
 
-	pixW := clampInt(cols*8, 64, 320)
-	pixH := clampInt(rows*16, 64, 320)
-	if rem := pixH % 6; rem != 0 {
-		pixH += 6 - rem
+	cellW, cellH := cellPixelSize()
+	boxW := cols * cellW
+	boxH := rows * cellH
+	sq := clampInt(min(boxW, boxH), 64, 768)
+	if rem := sq % 6; rem != 0 {
+		sq -= rem
 	}
+	if sq < 6 {
+		sq = 6
+	}
+	pixW := sq
+	pixH := sq
+	padX := max((boxW-pixW)/2, 0)
+	rasterW := pixW + padX
 
 	sample := sampleSquareRegion(img, pixW, pixH)
 	buf := make([][3]float64, pixW*pixH)
@@ -814,8 +875,8 @@ func renderSixel(img image.Image, cols, rows int) string {
 	}
 
 	var out strings.Builder
-	out.Grow(pixW*pixH/2 + rows*(cols+2) + 512)
-	fmt.Fprintf(&out, "\x1b[s\x1bP0;1;0q\"1;1;%d;%d", pixW, pixH)
+	out.Grow(pixW*pixH/2 + 512)
+	fmt.Fprintf(&out, "\x1bP9;1;0q\"1;1;%d;%d", rasterW, pixH)
 
 	for ci := range 216 {
 		if !used[ci] {
@@ -866,6 +927,11 @@ func renderSixel(img image.Image, cols, rows int) string {
 			}
 			firstColor = false
 			fmt.Fprintf(&out, "#%d", ci)
+			if padX >= 4 {
+				fmt.Fprintf(&out, "!%d?", padX)
+			} else if padX > 0 {
+				out.WriteString(strings.Repeat("?", padX))
+			}
 
 			x := 0
 			for x <= lastNonZero {
@@ -889,9 +955,12 @@ func renderSixel(img image.Image, cols, rows int) string {
 		}
 	}
 
-	out.WriteString("\x1b\\\x1b[u")
-	writeBlankBox(&out, cols, rows)
-	return out.String()
+	out.WriteString("\x1b\\")
+	var box strings.Builder
+	box.Grow(len(artOverlayMarker) + rows*(cols+1))
+	box.WriteString(artOverlayMarker)
+	writeBlankBox(&box, cols, rows)
+	return box.String(), out.String()
 }
 
 func extractDominantColor(img image.Image) string {

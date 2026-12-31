@@ -8,6 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"kanade/internal/audio"
+	"kanade/internal/config"
+	"kanade/internal/library"
 )
 
 var ansiSeqRe = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -56,7 +60,7 @@ func TestAlbumArtDarkBackgroundWithBrightSubject(t *testing.T) {
 		return color.NRGBA{R: 6, G: 6, B: 14, A: 255}
 	})
 
-	for _, mode := range []ArtMode{ArtASCII, ArtShade, ArtBraille} {
+	for _, mode := range []ArtMode{ArtASCII, ArtShade} {
 		res := RenderAlbumArt(coverPNG, 16, 8, mode)
 		lines := strings.Split(res.Rendered, "\n")
 		topRow := ansiSeqRe.ReplaceAllString(lines[0], "")
@@ -78,11 +82,8 @@ func TestAlbumArtHighlightContrast(t *testing.T) {
 		return color.NRGBA{R: v, G: v, B: v, A: 255}
 	})
 
-	for _, mode := range []ArtMode{ArtASCII, ArtShade, ArtBraille} {
+	for _, mode := range []ArtMode{ArtASCII, ArtShade} {
 		res := RenderAlbumArt(brightPNG, 20, 10, mode)
-		if mode == ArtBraille && strings.Contains(res.Rendered, "\x1b[48;2;") {
-			t.Errorf("braille mode should not flood cells with background ANSI color")
-		}
 		plain := ansiSeqRe.ReplaceAllString(res.Rendered, "")
 		uniq := make(map[rune]struct{})
 		for _, r := range plain {
@@ -93,6 +94,11 @@ func TestAlbumArtHighlightContrast(t *testing.T) {
 		if len(uniq) < 2 {
 			t.Errorf("mode %s collapsed bright gradient into %d unique glyph(s)", mode, len(uniq))
 		}
+	}
+
+	brailleRes := RenderAlbumArt(brightPNG, 20, 10, ArtBraille)
+	if !strings.Contains(brailleRes.Rendered, "\x1b[38;2;") || !strings.Contains(brailleRes.Rendered, "\x1b[48;2;") {
+		t.Errorf("braille mode should include both foreground and background ANSI colors")
 	}
 }
 
@@ -149,7 +155,7 @@ func TestImageProtocolsAndSextant(t *testing.T) {
 		t.Fatalf("expected ProtoITerm2, got %q", got)
 	}
 	resITerm := RenderAlbumArt(pngBytes, 16, 8, ArtImage)
-	if !strings.Contains(resITerm.Rendered, "\x1b]1337;File=inline=1;") || len(strings.Split(resITerm.Rendered, "\n")) != 8 {
+	if !strings.Contains(resITerm.Overlay, "\x1b]1337;File=inline=1;") || len(strings.Split(resITerm.Rendered, "\n")) != 8 {
 		t.Fatalf("unexpected iTerm2 render output")
 	}
 
@@ -159,8 +165,30 @@ func TestImageProtocolsAndSextant(t *testing.T) {
 		t.Fatalf("expected ProtoSixel, got %q", got)
 	}
 	resSixel := RenderAlbumArt(pngBytes, 16, 8, ArtImage)
-	if !strings.Contains(resSixel.Rendered, "\x1bP0;1;0q") || !strings.Contains(resSixel.Rendered, "\x1b\\") || len(strings.Split(resSixel.Rendered, "\n")) != 8 {
+	if !strings.Contains(resSixel.Overlay, "\x1bP9;1;0q") || !strings.Contains(resSixel.Overlay, "\x1b\\") || len(strings.Split(resSixel.Rendered, "\n")) != 8 {
 		t.Fatalf("unexpected Sixel render output")
+	}
+
+	cfg := config.Default()
+	cfg.ArtMode = string(ArtImage)
+	lib := library.New()
+	p := audio.NewPlayer(cfg.Volume)
+	defer p.Close()
+	m := NewModel("1.0.2", cfg, lib, p, nil)
+	m.width = 100
+	m.height = 30
+	m.view = ViewPlayer
+	m.queue.Select(library.Song{Title: "Resonance", Artist: "HOME", Path: "/tmp/res.flac"})
+	m.artRendered = resSixel.Rendered
+	m.artOverlay = resSixel.Overlay
+	view := m.View()
+	if strings.Contains(view, artOverlayMarker) {
+		t.Fatal("expected artOverlayMarker to be stripped from View()")
+	}
+	viewLines := strings.Split(view, "\n")
+	lastLine := viewLines[len(viewLines)-1]
+	if !strings.HasPrefix(lastLine, "\x1b[s\x1b[") || !strings.Contains(lastLine, "\x1bP9;1;0q") || !strings.Contains(lastLine, "\x1b\\\x1b[u") {
+		t.Fatalf("expected Sixel overlay at start of footer line, got prefix %q", lastLine[:min(len(lastLine), 64)])
 	}
 
 	resSex := RenderAlbumArt(pngBytes, 16, 8, ArtSextant)
@@ -180,5 +208,31 @@ func TestImageProtocolsAndSextant(t *testing.T) {
 	}
 	if ParseArtMode("sextant") != ArtSextant {
 		t.Fatalf("expected ParseArtMode(sextant) == ArtSextant")
+	}
+}
+
+func TestParseProbeResponse(t *testing.T) {
+	cases := []struct {
+		name string
+		resp string
+		want ImageProtocol
+	}{
+		{"kitty ok", "\x1b_Gi=31;OK\x1b\\\x1b[?62;22c", ProtoKitty},
+		{"sixel da1", "\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c", ProtoSixel},
+		{"sixel trailing 4", "\x1b[?62;4c", ProtoSixel},
+		{"no sixel 42", "\x1b[?62;42;22c", ProtoNone},
+		{"empty", "", ProtoNone},
+	}
+	for _, tc := range cases {
+		if got := parseProbeResponse(tc.resp); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	if cw, ch := parseCellSizeResponse("\x1b[6;22;11t\x1b[?61;4c"); cw != 11 || ch != 22 {
+		t.Errorf("parseCellSizeResponse got (%d,%d), want (11,22)", cw, ch)
+	}
+	if cw, ch := parseCellSizeResponse("\x1b[?61;4c"); cw != 0 || ch != 0 {
+		t.Errorf("parseCellSizeResponse empty got (%d,%d), want (0,0)", cw, ch)
 	}
 }

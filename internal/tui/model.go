@@ -80,6 +80,7 @@ type Model struct {
 	artCacheMode    ArtMode
 	artRawBytes     []byte
 	artRendered     string
+	artOverlay      string
 	kittyActive     bool
 	lyrics          *metadata.Lyrics
 	lyricsScroll    int
@@ -261,6 +262,7 @@ func (m *Model) rerenderCachedArt() {
 	m.artCacheMode = mode
 	res := RenderAlbumArt(m.artRawBytes, artW, artH, mode)
 	m.artRendered = res.Rendered
+	m.artOverlay = res.Overlay
 	if res.DominantColor != "" {
 		m.accentColor = res.DominantColor
 	}
@@ -427,6 +429,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cur := m.queue.Current(); cur != nil && cur.Path == msg.path {
 			m.artRawBytes = msg.raw
 			m.artRendered = msg.result.Rendered
+			m.artOverlay = msg.result.Overlay
 			if msg.result.DominantColor != "" {
 				m.accentColor = msg.result.DominantColor
 			}

@@ -76,7 +76,8 @@ func (m *Model) View() string {
 			LyricsScroll: m.lyricsScroll,
 		}
 		body := RenderPlayerView(theme, snap, w, bodyH)
-		return kittyPrefix + body + "\n" + footer
+		body, overlaySeq := placeArtOverlay(body, m.artOverlay)
+		return kittyPrefix + body + "\n" + overlaySeq + footer
 	}
 
 	footer := m.renderBottomBar(theme, w)
